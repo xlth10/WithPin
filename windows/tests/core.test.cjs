@@ -11,6 +11,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { Store } = require('../app/store.cjs');
 const { startBridge } = require('../app/bridge.cjs');
 const { compareTasks } = require('../app/task-sort.js');
+const { computePanelBounds, computeEdgeBounds, EDGE_WIDTH, EDGE_HEIGHT } = require('../app/window-layout.cjs');
 
 function database(t) {
   const directory = mkdtempSync(join(tmpdir(), 'withpin-test-'));
@@ -157,4 +158,27 @@ test('待办排序按截止时间、同截止按提醒时间、无时间置于�
   ];
   const ordered = [...items].sort(compareTasks).map(item => item.title);
   assert.deepEqual(ordered, ['同截止-早提醒', '同截止-晚提醒', '同截止-无提醒', '仅提醒', '晚截止', '无时间-晚', '无时间-早']);
+});
+
+test('主面板固定尺寸且不随页面切换变形，侧边手柄贴边并限制在工作区内', () => {
+  const workArea = { x: 100, y: 40, width: 1920, height: 1040 };
+  const rightPanel = computePanelBounds(workArea, 'right');
+  const leftPanel = computePanelBounds(workArea, 'left');
+  assert.deepEqual({ width: rightPanel.width, height: rightPanel.height }, { width: 420, height: 724 });
+  assert.deepEqual(rightPanel, { x: 100 + 1920 - 420, y: 40 + (1040 - 724) / 2, width: 420, height: 724 });
+  assert.deepEqual(leftPanel, { x: 100, y: 40 + (1040 - 724) / 2, width: 420, height: 724 });
+
+  const smallArea = { x: 0, y: 0, width: 360, height: 600 };
+  assert.deepEqual(computePanelBounds(smallArea, 'right'), { x: 0, y: 0, width: 360, height: 600 });
+
+  const topEdge = computeEdgeBounds(workArea, 'right', -1);
+  const bottomEdge = computeEdgeBounds(workArea, 'left', 2);
+  const midEdge = computeEdgeBounds(workArea, 'right', 0.5);
+  assert.equal(topEdge.x, 100 + 1920 - EDGE_WIDTH);
+  assert.equal(bottomEdge.x, 100);
+  assert.equal(topEdge.width, EDGE_WIDTH);
+  assert.equal(topEdge.height, EDGE_HEIGHT);
+  assert.ok(topEdge.y >= workArea.y + 20);
+  assert.ok(bottomEdge.y + EDGE_HEIGHT <= workArea.y + workArea.height - 20);
+  assert.ok(midEdge.y > topEdge.y && midEdge.y < bottomEdge.y);
 });

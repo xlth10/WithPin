@@ -3,6 +3,7 @@ const { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync
 const { join } = require('node:path');
 const { Store, uuid, historyURL } = require('./store.cjs');
 const { startBridge } = require('./bridge.cjs');
+const { computePanelBounds, computeEdgeBounds, EDGE_WIDTH, EDGE_HEIGHT, EDGE_MARGIN_Y } = require('./window-layout.cjs');
 
 const appId = 'app.andthen.withpin';
 const toastActivator = '{A49B1732-C787-4672-8484-605C4678DA87}';
@@ -12,21 +13,19 @@ const directory = windows && process.env.LOCALAPPDATA ? join(process.env.LOCALAP
 const backups = join(directory, 'Backups');
 const preferences = join(directory, 'preferences.json');
 let settings = { pinned: false, allowWithType: false, startup: false, side: 'right' };
-let store, panel, tray, stopBridge, timer;
+let store, panel, edgeWindow, tray, stopBridge, timer;
 let bridgeError = false;
 let lastBackup;
 let backupTimer;
 let expanded = true, quitting = false, dialogOpen = false;
 let route = null;
 let displayId;
-let surface = 'tasks';
 let tabDrag;
-let boundsMotion;
+let hideTimer;
+let edgeZTimer;
+let shownAt = 0;
 const noteWindows = new Map();
-const panelWidth = 384;
-const tabWidth = 30;
-const tabHeight = 96;
-const panelHeights = { tasks: 720, notes: 560, 'note-editor': 620, settings: 680 };
+const VALID_SURFACES = new Set(['tasks', 'notes', 'note-editor', 'settings']);
 let notificationSetup = !windows;
 const notifications = new Map();
 
@@ -36,49 +35,28 @@ if (windows) {
   app.setToastActivatorCLSID(toastActivator);
 }
 
-function easeOut(t) {
-  return 1 - Math.pow(1 - t, 3);
-}
-
-function boundsEqual(a, b) {
-  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
-}
-
-function layout(pickDisplay = false, { animate = true } = {}) {
-  if (!panel || quitting) return;
+function activeDisplay(pickDisplay = false) {
   const displays = screen.getAllDisplays();
   const display = (!pickDisplay && displays.find(item => item.id === displayId)) || screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   displayId = display.id;
-  // Electron screen and window bounds use device-independent pixels.
-  const area = display.workArea;
-  const width = Math.min(expanded ? panelWidth : tabWidth, area.width);
-  const height = Math.min(expanded ? panelHeights[surface] : tabHeight, area.height);
-  const position = !expanded && Number.isFinite(settings.tabPosition) ? Math.max(0, Math.min(1, settings.tabPosition)) : 0.5;
-  const target = { x: settings.side === 'left' ? area.x : area.x + area.width - width,
-    y: area.y + Math.round((area.height - height) * position), width, height };
-  const current = panel.getBounds();
-  if (boundsMotion) clearTimeout(boundsMotion);
-  boundsMotion = undefined;
-  if (!animate || !panel.isVisible() || boundsEqual(current, target)) {
-    panel.setBounds(target);
-    return;
+  return display;
+}
+
+function positionWindows(pickDisplay = false) {
+  if (quitting) return;
+  const area = activeDisplay(pickDisplay).workArea;
+  if (panel && !panel.isDestroyed()) {
+    panel.setBounds(computePanelBounds(area, settings.side));
   }
-  const started = Date.now();
-  const duration = 180;
-  const tick = () => {
-    if (!panel || quitting) return;
-    const progress = Math.min(1, (Date.now() - started) / duration);
-    const eased = easeOut(progress);
-    panel.setBounds({
-      x: Math.round(current.x + (target.x - current.x) * eased),
-      y: Math.round(current.y + (target.y - current.y) * eased),
-      width: Math.round(current.width + (target.width - current.width) * eased),
-      height: Math.round(current.height + (target.height - current.height) * eased),
-    });
-    if (progress < 1) boundsMotion = setTimeout(tick, 16);
-    else boundsMotion = undefined;
-  };
-  boundsMotion = setTimeout(tick, 0);
+  if (edgeWindow && !edgeWindow.isDestroyed()) {
+    edgeWindow.setBounds(computeEdgeBounds(area, settings.side, settings.tabPosition));
+  }
+}
+
+function raiseEdgeWindow() {
+  if (quitting || expanded || !edgeWindow || edgeWindow.isDestroyed() || !edgeWindow.isVisible()) return;
+  edgeWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+  edgeWindow.moveTop();
 }
 
 function snapshot() {
@@ -87,6 +65,7 @@ function snapshot() {
 
 function isAllowedSender(webContents) {
   if (panel && !panel.isDestroyed() && webContents === panel.webContents) return true;
+  if (edgeWindow && !edgeWindow.isDestroyed() && webContents === edgeWindow.webContents) return true;
   for (const win of noteWindows.values()) {
     if (!win.isDestroyed() && webContents === win.webContents) return true;
   }
@@ -96,6 +75,7 @@ function isAllowedSender(webContents) {
 function publish() {
   const data = snapshot();
   if (panel && !panel.isDestroyed() && !quitting) panel.webContents.send('pin:state', data);
+  if (edgeWindow && !edgeWindow.isDestroyed() && !quitting) edgeWindow.webContents.send('pin:state', data);
   for (const win of noteWindows.values()) {
     if (!win.isDestroyed() && !quitting) win.webContents.send('pin:state', data);
   }
@@ -144,23 +124,39 @@ function openNoteWindow(id) {
 
 function openPanel(target, pickDisplay = true) {
   if (!panel || quitting) return;
+  if (hideTimer) { clearTimeout(hideTimer); hideTimer = undefined; }
   const wasExpanded = expanded && panel.isVisible();
   expanded = true;
-  layout(pickDisplay && !wasExpanded, { animate: !wasExpanded });
+  shownAt = Date.now();
+  if (edgeWindow && !edgeWindow.isDestroyed()) edgeWindow.hide();
+  positionWindows(pickDisplay && !wasExpanded);
   if (target) {
     route = target;
   }
   publish();
   if (target) panel.webContents.send('pin:route', target);
+  if (!wasExpanded) panel.webContents.send('pin:panel-motion', 'enter');
+  panel.setAlwaysOnTop(true, 'pop-up-menu', 1);
   panel.show();
   panel.focus();
 }
 
 function collapse() {
+  if (!panel || quitting || !expanded) return;
   expanded = false;
+  if (hideTimer) clearTimeout(hideTimer);
   publish();
-  layout(false, { animate: true });
-  panel.showInactive();
+  if (!panel.isDestroyed()) panel.webContents.send('pin:panel-motion', 'leave');
+  hideTimer = setTimeout(() => {
+    hideTimer = undefined;
+    if (expanded || quitting || !panel || panel.isDestroyed()) return;
+    panel.hide();
+    positionWindows(false);
+    if (edgeWindow && !edgeWindow.isDestroyed()) {
+      edgeWindow.showInactive();
+      raiseEdgeWindow();
+    }
+  }, 155);
 }
 
 function togglePanel() {
@@ -293,19 +289,21 @@ function createTask(input, id) {
 }
 
 function changeTabPosition(action) {
-  if (expanded || !panel.isVisible()) { tabDrag = undefined; return; }
+  if (expanded || !edgeWindow || edgeWindow.isDestroyed() || !edgeWindow.isVisible()) { tabDrag = undefined; return; }
   if (action === 'start') {
     const { y } = screen.getCursorScreenPoint();
-    tabDrag = { cursor: y, initial: panel.getBounds().y, moved: false };
+    tabDrag = { cursor: y, initial: edgeWindow.getBounds().y, moved: false };
   } else if (action === 'move' && tabDrag) {
-    const current = panel.getBounds();
+    const current = edgeWindow.getBounds();
     const { workArea } = screen.getDisplayMatching(current);
-    const y = tabDrag.initial + screen.getCursorScreenPoint().y - tabDrag.cursor;
-    const travel = workArea.height - current.height;
+    const minY = workArea.y + EDGE_MARGIN_Y;
+    const travel = workArea.height - current.height - EDGE_MARGIN_Y * 2;
     if (travel <= 0) return;
-    settings = { ...settings, tabPosition: Math.max(0, Math.min(1, (y - workArea.y) / travel)) };
+    const y = tabDrag.initial + screen.getCursorScreenPoint().y - tabDrag.cursor;
+    settings = { ...settings, tabPosition: Math.max(0.06, Math.min(0.94, (y - minY) / travel)) };
     tabDrag.moved = true;
-    layout(false, { animate: false });
+    const next = computeEdgeBounds(workArea, settings.side, settings.tabPosition);
+    edgeWindow.setPosition(next.x, next.y);
   } else if (action === 'end' && tabDrag) {
     const { moved } = tabDrag;
     tabDrag = undefined;
@@ -326,7 +324,7 @@ function updateSetting(key, value) {
   if (key === 'startup' && windows && !process.defaultApp) app.setLoginItemSettings({ openAtLogin: value, args: ['--background'] });
   saveSettings(updated);
   settings = updated;
-  if (key === 'side') layout(false, { animate: true });
+  if (key === 'side') positionWindows(false);
   publish();
 }
 
@@ -364,10 +362,8 @@ function registerIPC() {
   }
   handle('read', () => snapshot());
   handle('setting', (_event, key, value) => updateSetting(key, value));
-  handle('surface', (event, name) => {
-    if (event.sender !== panel?.webContents) return;
-    if (!Object.hasOwn(panelHeights, name)) throw new Error('未知界面。');
-    if (surface !== name) { surface = name; if (expanded) layout(); }
+  handle('surface', (_event, name) => {
+    if (!VALID_SURFACES.has(name)) throw new Error('未知界面。');
   });
   handle('handle-drag', (_event, action) => changeTabPosition(action));
   handle('source', (_event, ref) => {
@@ -416,7 +412,12 @@ function registerIPC() {
       case 'open': return openPanel();
       case 'clearRoute': route = null; return;
       case 'collapse': return collapse();
-      case 'hide': expanded = false; panel.hide(); return;
+      case 'hide':
+        if (hideTimer) { clearTimeout(hideTimer); hideTimer = undefined; }
+        expanded = false;
+        if (panel && !panel.isDestroyed()) panel.hide();
+        if (edgeWindow && !edgeWindow.isDestroyed()) edgeWindow.hide();
+        return;
       case 'export': return backup(false);
       case 'restore': return backup(true);
       case 'folder': return shell.openPath(directory).then(error => { if (error) throw new Error(error); });
@@ -452,17 +453,46 @@ if (!app.requestSingleInstanceLock()) {
     configureWindows();
     const background = launchArgs.includes('--background');
     expanded = !background;
-    panel = new BrowserWindow({ title: 'WithPin · 续页', width: panelWidth, height: panelHeights.tasks, show: false,
-      frame: false, transparent: true, resizable: false, hasShadow: false, alwaysOnTop: true,
-      skipTaskbar: true, icon, webPreferences: { preload: join(__dirname, 'preload.cjs'), sandbox: true,
-        contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false } });
+    const initialPanel = computePanelBounds(screen.getPrimaryDisplay().workArea, settings.side);
+    const initialEdge = computeEdgeBounds(screen.getPrimaryDisplay().workArea, settings.side, settings.tabPosition);
+    const sharedPrefs = {
+      preload: join(__dirname, 'preload.cjs'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false,
+      backgroundThrottling: false,
+    };
+
+    panel = new BrowserWindow({
+      title: 'WithPin · 续页',
+      x: initialPanel.x, y: initialPanel.y, width: initialPanel.width, height: initialPanel.height,
+      show: false, frame: false, transparent: true, resizable: false, hasShadow: false,
+      alwaysOnTop: true, skipTaskbar: true, icon, webPreferences: sharedPrefs,
+    });
+    panel.setAlwaysOnTop(true, 'pop-up-menu', 1);
+    panel.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     panel.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     panel.webContents.on('will-navigate', event => event.preventDefault());
     panel.on('blur', () => {
-      if (!quitting && expanded && !settings.pinned && !dialogOpen && panel.isVisible()) collapse();
+      if (!quitting && expanded && !settings.pinned && !dialogOpen && panel.isVisible() && Date.now() - shownAt > 280) collapse();
     });
     panel.on('close', event => {
-      if (!quitting) { event.preventDefault(); expanded = false; panel.hide(); }
+      if (!quitting) { event.preventDefault(); collapse(); }
+    });
+
+    edgeWindow = new BrowserWindow({
+      title: 'WithPin · 贴边手柄',
+      x: initialEdge.x, y: initialEdge.y, width: EDGE_WIDTH, height: EDGE_HEIGHT,
+      show: false, frame: false, transparent: true, resizable: false, hasShadow: false,
+      focusable: false, alwaysOnTop: true, skipTaskbar: true, icon, webPreferences: sharedPrefs,
+    });
+    edgeWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+    edgeWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    edgeWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    edgeWindow.webContents.on('will-navigate', event => event.preventDefault());
+    edgeWindow.on('close', event => {
+      if (!quitting) { event.preventDefault(); edgeWindow.hide(); }
     });
     tray = new Tray(icon);
     tray.setToolTip('WithPin · 续页');
@@ -479,14 +509,25 @@ if (!app.requestSingleInstanceLock()) {
       create: input => createTask({ ...input, notes: '' }, input.request_id),
       onError: error => { bridgeError = true; console.error('WithPin bridge:', error); publish(); },
     });
-    screen.on('display-metrics-changed', () => layout(false, { animate: false }));
-    screen.on('display-removed', () => layout(false, { animate: false }));
-    powerMonitor.on('resume', () => { schedule({ maxDelay: 5 * 60 * 1000 }); publish(); });
+    screen.on('display-metrics-changed', () => { positionWindows(false); raiseEdgeWindow(); });
+    screen.on('display-removed', () => { positionWindows(false); raiseEdgeWindow(); });
+    powerMonitor.on('resume', () => { schedule({ maxDelay: 5 * 60 * 1000 }); publish(); raiseEdgeWindow(); });
+    edgeZTimer = setInterval(raiseEdgeWindow, 2500);
+    edgeWindow.loadFile(join(__dirname, 'index.html'), { query: { window: 'edge' } }).catch(error => {
+      console.error('WithPin edge window:', error);
+    });
     panel.once('ready-to-show', () => {
-      layout();
+      positionWindows();
       if (!handleLink(launchArgs)) {
-        if (background) panel.showInactive();
-        else openPanel();
+        if (background) {
+          expanded = false;
+          if (!edgeWindow.isDestroyed()) {
+            edgeWindow.showInactive();
+            raiseEdgeWindow();
+          }
+        } else {
+          openPanel();
+        }
       }
     });
     panel.loadFile(join(__dirname, 'index.html')).catch(error => {
@@ -502,10 +543,13 @@ if (!app.requestSingleInstanceLock()) {
     quitting = true;
     clearTimeout(timer);
     clearTimeout(backupTimer);
+    clearTimeout(hideTimer);
+    clearInterval(edgeZTimer);
     for (const win of noteWindows.values()) {
       if (!win.isDestroyed()) win.destroy();
     }
     noteWindows.clear();
+    if (edgeWindow && !edgeWindow.isDestroyed()) edgeWindow.destroy();
     stopBridge?.();
     store?.close();
   });

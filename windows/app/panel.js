@@ -3,9 +3,10 @@
 const api = window.withpin;
 const { compareTasks } = window.WithPinTaskSort;
 const windowParams = new URLSearchParams(window.location.search);
+const isEdgeWindow = windowParams.get('window') === 'edge';
 const isLargeNoteWindow = windowParams.get('window') === 'note';
 const initialLargeNoteId = windowParams.get('id') || undefined;
-if (isLargeNoteWindow) document.documentElement.dataset.window = 'note';
+document.documentElement.dataset.window = isEdgeWindow ? 'edge' : isLargeNoteWindow ? 'note' : 'panel';
 const app = document.querySelector('#app');
 const content = document.querySelector('#content');
 const notice = document.querySelector('#notice');
@@ -316,6 +317,11 @@ function retriggerMotion(element, className) {
 }
 
 function animateContent() {
+  const body = content.querySelector('.page-body');
+  if (body) {
+    retriggerMotion(body, 'motion-body-enter');
+    return;
+  }
   retriggerMotion(content, 'motion-enter');
 }
 
@@ -423,18 +429,50 @@ function report(error) {
 }
 
 function tabs(active) {
-  return `<nav class="seg" aria-label="主视图">${[['tasks', '待办'], ['notes', '便签']].map(([target, label]) =>
+  return `<nav class="seg" data-active="${active}" aria-label="主视图"><span class="seg-thumb" aria-hidden="true"></span>${[['tasks', '待办'], ['notes', '便签']].map(([target, label]) =>
     `<button type="button" data-page="${target}" class="${active === target ? 'on' : ''}" ${active === target ? 'aria-current="page"' : ''}>${label}</button>`).join('')}</nav>`;
+}
+
+function ensureListShell(activeTab, searchActive) {
+  let header = content.querySelector('header.top[data-shell="list-header"]');
+  let body = content.querySelector('.page-body');
+  if (!header || !body) {
+    content.innerHTML = `<header class="top" data-shell="list-header">${tabs(activeTab)}
+      ${iconButton('search', activeTab === 'notes' ? '搜索便签 (Ctrl+F)' : '搜索 (Ctrl+F)', 'toggle-search', `aria-pressed="${searchActive}"`, searchActive)}
+      ${iconButton('plus', '新建便签 (Ctrl+N)', 'new-note', activeTab === 'notes' ? '' : 'hidden')}
+      ${iconButton('pin', state.settings.pinned ? '取消钉住' : '钉住侧栏', 'pin', `aria-pressed="${!!state.settings.pinned}"`, !!state.settings.pinned)}
+      ${iconButton('settings', '设置 (Ctrl+,)', 'settings')}
+      ${iconButton('collapse', '收起 (Esc)', 'collapse')}</header><div class="page-body"></div>`;
+    return content.querySelector('.page-body');
+  }
+  const seg = header.querySelector('.seg');
+  if (seg) {
+    seg.dataset.active = activeTab;
+    seg.querySelectorAll('button[data-page]').forEach(btn => {
+      const on = btn.dataset.page === activeTab;
+      btn.classList.toggle('on', on);
+      if (on) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    });
+  }
+  const searchBtn = header.querySelector('[data-action="toggle-search"]');
+  if (searchBtn) {
+    searchBtn.classList.toggle('on', searchActive);
+    searchBtn.setAttribute('aria-pressed', String(searchActive));
+    const searchLabel = activeTab === 'notes' ? '搜索便签 (Ctrl+F)' : '搜索 (Ctrl+F)';
+    searchBtn.title = searchLabel;
+    searchBtn.setAttribute('aria-label', searchLabel);
+  }
+  const plusBtn = header.querySelector('[data-action="new-note"]');
+  if (plusBtn) plusBtn.hidden = activeTab !== 'notes';
+  return body;
 }
 
 function renderTasks({ animateRows = true } = {}) {
   const searchActive = showSearch || Boolean(taskQuery);
   const onTodayTimeline = filter === 'today' && timelineMode;
-  content.innerHTML = `<header class="top">${tabs('tasks')}
-      ${iconButton('search', '搜索 (Ctrl+F)', 'toggle-search', `aria-pressed="${searchActive}"`, searchActive)}
-      ${iconButton('pin', state.settings.pinned ? '取消钉住' : '钉住侧栏', 'pin', `aria-pressed="${!!state.settings.pinned}"`, !!state.settings.pinned)}
-      ${iconButton('settings', '设置 (Ctrl+,)', 'settings')}${iconButton('collapse', '收起 (Esc)', 'collapse')}</header>
-    <div class="date"><h2>${escapeHtml(filters[filter])}</h2><span class="date-meta"><svg id="today-ring" class="progress-ring" viewBox="0 0 18 18" aria-hidden="true" hidden><circle class="ring-track" cx="9" cy="9" r="7"/><circle class="ring-fill" cx="9" cy="9" r="7" stroke-dasharray="43.98" stroke-dashoffset="43.98"/></svg><span id="today-summary"></span></span></div>
+  const body = ensureListShell('tasks', searchActive);
+  body.innerHTML = `<div class="date"><h2>${escapeHtml(filters[filter])}</h2><span class="date-meta"><svg id="today-ring" class="progress-ring" viewBox="0 0 18 18" aria-hidden="true" hidden><circle class="ring-track" cx="9" cy="9" r="7"/><circle class="ring-fill" cx="9" cy="9" r="7" stroke-dasharray="43.98" stroke-dashoffset="43.98"/></svg><span id="today-summary"></span></span></div>
     ${searchActive ? `<label class="search task-search"><span class="search-icon" aria-hidden="true">${icons.search}</span><input id="task-search" aria-label="搜索待办" placeholder="搜索标题、备注或来源" value="${escapeHtml(taskQuery)}"><button type="button" class="clear-search" data-action="clear-task-search" ${taskQuery ? '' : 'hidden'} aria-label="清除搜索">${icons.close}</button></label>` : ''}
     <nav class="chips" aria-label="待办时间">${Object.entries(filters).map(([id, label]) => `<button type="button" class="chip${filter === id ? ' on' : ''}" data-filter="${id}" aria-pressed="${filter === id}">${label}</button>`).join('')}<button type="button" class="chip${onTodayTimeline ? ' on' : ''}" data-action="timeline" aria-pressed="${onTodayTimeline}">时间轴</button></nav>
     <div class="add-wrap"><form id="quick" class="add"><button type="submit" class="plus" aria-label="添加待办" title="添加待办">+</button>
@@ -732,8 +770,8 @@ function renderNotes() {
   const activeFolder = state.folders.find(folder => folder.id.toLowerCase() === folderFilter);
   const manageFolder = activeFolder ? `<button type="button" class="text-button" data-action="rename-folder" data-id="${escapeHtml(activeFolder.id)}">重命名</button><button type="button" class="text-button danger" data-action="remove-folder" data-id="${escapeHtml(activeFolder.id)}">删除</button>` : '';
   const folderForm = folderEditor ? `<form id="folder-form" class="folder-editor"><input name="name" maxlength="40" autocomplete="off" aria-label="${folderEditor.mode === 'rename' ? '重命名文件夹' : '新文件夹名称'}" placeholder="${folderEditor.mode === 'rename' ? '输入新名称' : '新文件夹名称'}" value="${escapeHtml(folderEditor.value || '')}"><button type="submit" class="primary">保存</button><button type="button" class="secondary" data-action="cancel-folder-editor">取消</button></form>` : '';
-  content.innerHTML = `<header class="top">${tabs('notes')}${iconButton('search', '搜索便签 (Ctrl+F)', 'toggle-search', `aria-pressed="${searchActive}"`, searchActive)}${iconButton('plus', '新建便签 (Ctrl+N)', 'new-note')}${iconButton('pin', state.settings.pinned ? '取消钉住' : '钉住侧栏', 'pin', `aria-pressed="${!!state.settings.pinned}"`, !!state.settings.pinned)}${iconButton('settings', '设置 (Ctrl+,)', 'settings')}${iconButton('collapse', '收起 (Esc)', 'collapse')}</header>
-    <div class="folder-toolbar"><div class="folder-scroller">${folderButtons}</div><button type="button" class="text-button" data-action="new-folder">＋ 文件夹</button>${manageFolder}</div>
+  const body = ensureListShell('notes', searchActive);
+  body.innerHTML = `<div class="folder-toolbar"><div class="folder-scroller">${folderButtons}</div><button type="button" class="text-button" data-action="new-folder">＋ 文件夹</button>${manageFolder}</div>
     ${folderForm}
     ${searchActive ? `<label class="search"><span class="search-icon" aria-hidden="true">${icons.search}</span><input id="note-search" aria-label="搜索标题或正文" placeholder="搜索标题或正文" value="${escapeHtml(noteQuery)}"><button type="button" class="clear-search" data-action="clear-note-search" ${noteQuery ? '' : 'hidden'} aria-label="清除搜索">${icons.close}</button></label>` : ''}
     <div class="note-list" id="note-list"></div>`;
@@ -862,6 +900,10 @@ function syncChrome() {
 
 function render() {
   selectedText = '';
+  if (isEdgeWindow) {
+    syncChrome();
+    return;
+  }
   const viewKey = `${page}:${detail?.id || detail?.key || ''}:${noteId || ''}`;
   const viewChanged = lastViewKey !== viewKey;
   if (page === 'notes') renderNotes();
@@ -1515,7 +1557,26 @@ for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
   });
 }
 
+api.onPanelMotion?.(phase => {
+  if (isEdgeWindow || isLargeNoteWindow) return;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  if (phase === 'enter') {
+    content.classList.remove('panel-leave');
+    content.classList.add('panel-pre-enter');
+    void content.offsetWidth;
+    requestAnimationFrame(() => content.classList.remove('panel-pre-enter'));
+  } else if (phase === 'leave') {
+    content.classList.remove('panel-pre-enter');
+    content.classList.add('panel-leave');
+  }
+});
+
 api.onState(updated => {
+  if (isEdgeWindow) {
+    state = updated;
+    syncChrome();
+    return;
+  }
   const settingsChanged = JSON.stringify(state.settings) !== JSON.stringify(updated.settings) ||
     state.bridgeError !== updated.bridgeError || state.lastBackup !== updated.lastBackup || state.notificationSetup !== updated.notificationSetup;
   if (!updated.expanded && state.expanded && page === 'note-editor') flushNote();

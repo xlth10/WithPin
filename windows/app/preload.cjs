@@ -13,4 +13,5 @@ contextBridge.exposeInMainWorld('withpin', {
   source: (ref) => ipcRenderer.invoke('pin:source', ref),
   onState: listener => ipcRenderer.on('pin:state', (_event, state) => listener(state)),
   onRoute: listener => ipcRenderer.on('pin:route', (_event, route) => listener(route)),
+  onPanelMotion: listener => ipcRenderer.on('pin:panel-motion', (_event, phase) => listener(phase)),
 });
