@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://withpin.app/contracts/withtype-bridge.json",
+  "title": "WithPin WithType local bridge contract",
+  "type": "object",
+  "required": ["protocolVersion", "tool"],
+  "properties": {
+    "protocolVersion": {
+      "type": "string",
+      "const": "2025-11-25"
+    },
+    "tool": {
+      "type": "object",
+      "required": ["name", "inputSchema"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "const": "create_task"
+        },
+        "description": {
+          "type": "string"
+        },
+        "inputSchema": {
+          "$ref": "#/$defs/createTask"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "$defs": {
+    "createTask": {
+      "type": "object",
+      "required": ["type", "required", "properties"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "object"
+        },
+        "required": {
+          "type": "array",
+          "contains": {
+            "const": "title"
+          }
+        },
+        "properties": {
+          "type": "object",
+          "required": ["title", "request_id"],
+          "properties": {
+            "title": {
+              "type": "object",
+              "required": ["type", "maxLength"],
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "maxLength": {
+                  "const": 300
+                }
+              },
+              "additionalProperties": true
+            },
+            "request_id": {
+              "type": "object",
+              "required": ["type", "format"],
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "format": {
+                  "const": "uuid"
+                }
+              },
+              "additionalProperties": true
+            },
+            "due_at": {
+              "$ref": "#/$defs/dateTimeField"
+            },
+            "remind_at": {
+              "$ref": "#/$defs/dateTimeField"
+            },
+            "source": {
+              "type": "object",
+              "required": ["required", "properties"],
+              "properties": {
+                "required": {
+                  "type": "array",
+                  "contains": {
+                    "const": "app"
+                  }
+                },
+                "properties": {
+                  "type": "object",
+                  "required": ["app"],
+                  "properties": {
+                    "app": {
+                      "$ref": "#/$defs/stringField"
+                    },
+                    "ref": {
+                      "$ref": "#/$defs/stringField"
+                    },
+                    "excerpt": {
+                      "$ref": "#/$defs/stringField"
+                    }
+                  }
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": true
+    },
+    "dateTimeField": {
+      "$ref": "#/$defs/stringField",
+      "properties": {
+        "format": {
+          "const": "date-time"
+        }
+      }
+    },
+    "stringField": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "const": "string"
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}

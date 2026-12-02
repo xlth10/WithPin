@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>WithPin · 续页</title>
+  <link rel="stylesheet" href="panel.css">
+  <script src="icons.js" defer></script>
+  <script src="task-sort.js" defer></script>
+  <script src="panel.js" defer></script>
+</head>
+<body>
+  <div id="app" hidden>
+    <button class="handle" type="button" data-action="open" aria-label="展开 WithPin">
+      <span class="bar" aria-hidden="true"></span><span class="n" aria-hidden="true"></span>
+    </button>
+    <main id="content" class="panel" aria-label="WithPin 续页"></main>
+    <div class="toast" id="notice" hidden><span role="status" id="notice-text"></span><span class="toast-actions"><button class="notice-action" type="button" data-action="undo-complete" hidden>撤销</button><button class="notice-action" type="button" data-action="complete-notice" hidden>完成</button><button class="notice-action" type="button" data-action="snooze-notice" data-minutes="30" hidden>30 分钟后</button><button class="notice-action" type="button" data-action="change-time" hidden>改时间</button></span></div>
+  </div>
+</body>
+</html>

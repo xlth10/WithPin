@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>WithPin 视觉方向 · 纸页续签</title>
+<style>
+@font-face { font-family: 'Noto Sans SC'; src: url('../../../../withtype/public/fonts/noto-sans-sc-variable.woff2') format('woff2'); font-weight: 100 900; }
+:root {
+  /* 系列基线（来自 WithType） */
+  --paper: #f8f7ef; --surface: #fcfbf6; --sidebar: #f2efe5; --ink: #282c27; --muted: #656256;
+  --line: #e4e0d4; --line-strong: #cec7b7; --hover: #eeeadf;
+  --radius-control: 10px; --radius-panel: 14px;
+  /* WithPin 自有：图标里的松针绿 */
+  --accent: #365a42; --accent-soft: #e3eadc; --accent-ink: #2b4a35;
+  --danger: #9b4633; --danger-soft: #f4e4dc; --warn: #8a6a1f; --warn-soft: #f3ead2;
+  font: 14px/1.55 'Noto Sans SC', 'Microsoft YaHei UI', sans-serif; color: var(--ink);
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 36px 40px; background: #d9d6cb; }
+h1.page { font-size: 22px; font-weight: 650; margin: 0 0 4px; }
+.lead { color: var(--muted); margin: 0 0 28px; font-size: 14px; }
+.stage { display: flex; gap: 36px; align-items: flex-start; }
+.col { display: flex; flex-direction: column; gap: 10px; }
+.cap { font-size: 13px; color: #4d4a40; font-weight: 600; }
+
+/* 面板 */
+.panel { position: relative; width: 384px; height: 680px; display: flex; flex-direction: column; background: var(--paper);
+  border: 1px solid var(--line-strong); border-radius: var(--radius-panel); box-shadow: 0 10px 30px #2a28201f; overflow: hidden; }
+.top { display: flex; align-items: center; gap: 10px; padding: 14px 14px 10px 18px; }
+.seg { display: flex; padding: 3px; background: var(--sidebar); border-radius: var(--radius-control); flex: 1; }
+.seg b { flex: 1; text-align: center; padding: 5px 0; font-weight: 550; font-size: 14px; color: var(--muted); border-radius: 8px; }
+.seg b.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px #2a282014; }
+.ib { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; color: var(--muted); }
+.ib.on { background: var(--accent-soft); color: var(--accent); }
+.ib svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+.date { padding: 6px 18px 2px; display: flex; align-items: baseline; justify-content: space-between; }
+.date h2 { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -.01em; }
+.date span { color: var(--muted); font-size: 13px; }
+.chips { display: flex; gap: 6px; padding: 10px 18px 12px; }
+.chip { padding: 4px 10px; border-radius: 99px; font-size: 13px; color: var(--muted); border: 1px solid var(--line); }
+.chip.on { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+
+.add { margin: 0 14px 6px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 12px; height: 44px; background: var(--surface);
+  border: 1px solid var(--line-strong); border-radius: var(--radius-control); color: #8a8678; }
+.add .plus { color: var(--accent); font-size: 20px; line-height: 1; }
+.add .tag { margin-left: auto; font-size: 12px; padding: 2px 8px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-ink); }
+
+.list { flex: 1; overflow: hidden; padding: 4px 14px; }
+.sec { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); padding: 12px 4px 4px; }
+.sec.bad { color: var(--danger); }
+.sec i { font-style: normal; font-weight: 500; }
+.item { display: grid; grid-template-columns: 30px 1fr; padding: 9px 4px; border-radius: var(--radius-control); }
+.item.hl { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.ck { width: 18px; height: 18px; margin-top: 2px; border: 1.6px solid #8e8572; border-radius: 50%; }
+.ck.done { background: var(--accent); border-color: var(--accent); display: grid; place-items: center; color: #fff; font-size: 11px; }
+.t { font-size: 15px; font-weight: 550; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; font-size: 12px; color: var(--muted); }
+.pill { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 6px; background: var(--sidebar); }
+.pill.over { background: var(--danger-soft); color: var(--danger); font-weight: 600; }
+.pill.rem { background: var(--accent-soft); color: var(--accent-ink); }
+.pill.miss { background: var(--warn-soft); color: var(--warn); }
+.pill svg { width: 12px; height: 12px; stroke: currentColor; fill: none; stroke-width: 2; }
+.src { color: #7a766a; }
+.item.d .t { color: #8a8678; text-decoration: line-through; text-decoration-color: #b8b2a2; font-weight: 500; }
+
+.foot { display: flex; justify-content: space-between; align-items: center; padding: 10px 18px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.toast { position: absolute; left: 14px; right: 14px; bottom: 54px; padding: 10px 14px; border-radius: var(--radius-control);
+  background: var(--ink); color: var(--surface); font-size: 13px; display: flex; justify-content: space-between; }
+.toast u { text-decoration: none; color: #b9d3b0; font-weight: 600; }
+
+/* 便签 */
+.search { margin: 2px 14px 8px; height: 38px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: var(--radius-control); background: var(--sidebar); color: #8a8678; font-size: 14px; }
+.note { margin: 0 14px 8px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-control); }
+.note.pinned { border-left: 3px solid var(--accent); }
+.note h3 { margin: 0 0 3px; font-size: 15px; font-weight: 600; display: flex; justify-content: space-between; }
+.note h3 small { font-weight: 400; font-size: 12px; color: var(--muted); }
+.note p { margin: 0; font-size: 13px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.star { color: var(--accent); font-size: 12px; font-weight: 600; margin-right: 4px; }
+.editor { flex: 1; padding: 4px 22px; }
+.editor h3 { font-size: 19px; margin: 4px 0 10px; font-weight: 650; }
+.editor p { margin: 0 0 6px; line-height: 1.9; font-size: 15px; }
+mark { background: #d7e4cf; color: inherit; padding: 1px 0; }
+.pop { display: inline-flex; gap: 6px; align-items: center; margin: 2px 0 10px; padding: 6px 10px; background: var(--ink); color: var(--surface); border-radius: 8px; font-size: 13px; }
+
+/* 收起态 */
+.desk { width: 220px; height: 680px; border-radius: var(--radius-panel); background: linear-gradient(160deg, #3c4a52, #26303a); position: relative; overflow: hidden; }
+.desk .win { position: absolute; left: 14px; top: 40px; right: 44px; bottom: 160px; background: #eef0f3; border-radius: 8px; opacity: .9; }
+.handle { position: absolute; right: 0; top: 260px; width: 30px; height: 96px; background: var(--paper); border: 1px solid var(--line-strong); border-right: 0;
+  border-radius: 12px 0 0 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; box-shadow: -3px 4px 12px #0003; }
+.handle .bar { width: 4px; height: 26px; border-radius: 2px; background: var(--accent); }
+.handle .n { font-size: 12px; font-weight: 700; color: var(--danger); }
+.grip { position: absolute; right: 14px; bottom: 40px; color: #dfe5ea; font-size: 12px; text-align: right; line-height: 1.4; }
+
+.tokens { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; width: 220px; }
+.sw { height: 40px; border-radius: 8px; border: 1px solid #0001; }
+.tk { font-size: 11px; color: #4d4a40; margin-top: 3px; }
+.notes { width: 220px; font-size: 13px; color: #3b3a33; line-height: 1.7; }
+.notes li { margin-bottom: 4px; }
+</style>
+</head>
+<body>
+<h1 class="page">WithPin 视觉方向：纸页续签</h1>
+<p class="lead">沿用 WithType 的暖纸、墨色和 10 / 14px 圆角，再用图标里的松针绿作为 WithPin 的强调色。整体安静，状态用色块加文字表达，正文不小于 12px。</p>
+
+<div class="stage">
+  <!-- 待办 -->
+  <div class="col">
+    <div class="cap">① 待办 · 今天视图</div>
+    <div class="panel">
+      <div class="top">
+        <div class="seg"><b class="on">待办</b><b>便签</b></div>
+        <span class="ib on" title="钉住侧栏"><svg viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3-1-6zM12 13v7"/></svg></span>
+        <span class="ib" title="设置"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3.9a7 7 0 0 0-2-1.2L14 3h-4l-.6 2.6a7 7 0 0 0-2 1.2l-2.3-.9-2 3.4 2 1.5a7 7 0 0 0 0 2.4l-2 1.5 2 3.4 2.3-.9a7 7 0 0 0 2 1.2L10 21h4l.6-2.6a7 7 0 0 0 2-1.2l2.3.9 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"/></svg></span>
+        <span class="ib" title="收起"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></span>
+      </div>
+      <div class="date"><h2>今天</h2><span>11月22日 周日 · 3 项待做</span></div>
+      <div class="chips"><span class="chip on">今天</span><span class="chip">本周</span><span class="chip">待安排</span><span class="chip">全部</span></div>
+      <div class="add"><span class="plus">+</span>记一件事，回车添加<span class="tag">今天截止</span></div>
+      <div class="list">
+        <div class="sec bad">逾期 <i>1</i></div>
+        <div class="item hl"><span class="ck"></span><div><div class="t">把客户反馈整理后发给小王</div>
+          <div class="meta"><span class="pill over">逾期 · 昨天 17:00</span><span class="src">来自 WithType 会议纪要</span></div></div></div>
+        <div class="sec">今天 <i>2</i></div>
+        <div class="item"><span class="ck"></span><div><div class="t">确认 Windows 试用版的侧栏布局</div>
+          <div class="meta"><span class="pill">18:00 截止</span><span class="pill rem"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20h4"/></svg>14:00 提醒</span></div></div></div>
+        <div class="item"><span class="ck"></span><div><div class="t">整理本周的回访问题</div>
+          <div class="meta"><span class="pill miss"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20h4"/></svg>09:30 提醒已错过</span></div></div></div>
+        <div class="sec">已完成 <i>1 · 已折叠</i></div>
+      </div>
+      <div class="toast">已添加，今天 23:59 截止<u>改时间</u></div>
+      <div class="foot"><span>Esc 收起</span><span>本周还有 5 项</span></div>
+    </div>
+  </div>
+
+  <!-- 便签 -->
+  <div class="col">
+    <div class="cap">② 便签 · 列表与编辑</div>
+    <div class="panel" style="height:330px">
+      <div class="top">
+        <div class="seg"><b>待办</b><b class="on">便签</b></div>
+        <span class="ib" title="新建便签"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>
+      </div>
+      <div class="search">⌕ 搜索标题或正文</div>
+      <div class="note pinned"><h3><span><span class="star">置顶</span>试用随手记</span><small>刚刚</small></h3><p>打开侧栏时，先看今天需要做什么。试用时留意两件事：回车直接添加待办…</p></div>
+      <div class="note"><h3>周五客户会</h3><p>报价单第二版、交付时间、小王负责跟进反馈</p></div>
+    </div>
+    <div class="panel" style="height:340px">
+      <div class="top" style="padding-bottom:4px"><span class="ib"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></span><span style="color:var(--muted);font-size:13px">全部便签</span>
+        <span style="margin-left:auto" class="ib on" title="置顶便签">★</span></div>
+      <div class="editor"><h3>周五客户会</h3>
+        <p>报价单第二版要在周四前定稿。</p>
+        <p><mark>周五给小王发客户反馈</mark></p>
+        <div class="pop">存为待办 →</div>
+        <p style="color:var(--muted)">交付时间待确认。</p></div>
+      <div class="foot"><span>已保存</span><span>42 字</span></div>
+    </div>
+  </div>
+
+  <!-- 收起态与规范 -->
+  <div class="col">
+    <div class="cap">③ 收起态 · 页签</div>
+    <div class="desk"><div class="win"></div>
+      <div class="grip">可上下拖动<br>悬停显示「今天 3 项」</div>
+      <div class="handle"><span class="bar"></span><span class="n">1</span></div></div>
+  </div>
+  <div class="col">
+    <div class="cap">④ 设计变量</div>
+    <div class="tokens">
+      <div><div class="sw" style="background:#f8f7ef"></div><div class="tk">纸 #F8F7EF</div></div>
+      <div><div class="sw" style="background:#fcfbf6"></div><div class="tk">卡 #FCFBF6</div></div>
+      <div><div class="sw" style="background:#282c27"></div><div class="tk">墨 #282C27</div></div>
+      <div><div class="sw" style="background:#656256"></div><div class="tk">次 #656256</div></div>
+      <div><div class="sw" style="background:#365a42"></div><div class="tk">松针 #365A42</div></div>
+      <div><div class="sw" style="background:#e3eadc"></div><div class="tk">浅绿 提醒</div></div>
+      <div><div class="sw" style="background:#9b4633"></div><div class="tk">赭红 逾期</div></div>
+      <div><div class="sw" style="background:#8a6a1f"></div><div class="tk">琥珀 错过</div></div>
+    </div>
+    <ul class="notes">
+      <li>字体：Noto Sans SC，与 WithType 一致</li>
+      <li>字号：正文 15 / 辅助 13 / 最小 12</li>
+      <li>圆角只用 10（控件）和 14（面板）</li>
+      <li>状态 = 色块 + 文字，不单靠颜色</li>
+      <li>「钉住」用图钉，「置顶便签」改用星标</li>
+      <li>深色与高对比度模式沿用同一套变量</li>
+    </ul>
+  </div>
+</div>
+</body>
+</html>

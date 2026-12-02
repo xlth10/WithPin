@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WithPin 状态变化与动效方向</title>
+<style>
+@font-face { font-family: 'Noto Sans SC'; src: url('../../../windows/app/fonts/noto-sans-sc-variable.woff2') format('woff2'); font-weight: 100 900; }
+:root {
+  --paper: #f8f7ef;
+  --surface: #fcfbf6;
+  --sidebar: #f2efe5;
+  --ink: #282c27;
+  --muted: #656256;
+  --line: #e4e0d4;
+  --line-strong: #cec7b7;
+  --hover: #eeeadf;
+  --accent: #365a42;
+  --accent-soft: #e3eadc;
+  --accent-ink: #2b4a35;
+  --danger: #9b4633;
+  --danger-soft: #f4e4dc;
+  --warn: #8a6a1f;
+  --warn-soft: #f3ead2;
+  --motion-quick: 120ms;
+  --motion-standard: 180ms;
+  --motion-slow: 240ms;
+  --motion-ease: cubic-bezier(.2, .8, .2, 1);
+  --motion-emphasis: cubic-bezier(.16, 1, .3, 1);
+  font: 14px/1.55 'Noto Sans SC', 'Microsoft YaHei UI', sans-serif;
+  color: var(--ink);
+}
+[data-theme="dark"] {
+  --paper: #292b25;
+  --surface: #32352e;
+  --sidebar: #383a30;
+  --ink: #f8f7ef;
+  --muted: #c3bfb0;
+  --line: #45483d;
+  --line-strong: #626454;
+  --hover: #41443a;
+  --accent: #a6c8ad;
+  --accent-soft: #374d3c;
+  --accent-ink: #c5e4c7;
+  --danger: #ffad98;
+  --danger-soft: #53362e;
+  --warn: #f1d892;
+  --warn-soft: #524523;
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 34px 40px 60px; background: #d9d6cb; transition: background-color var(--motion-standard) var(--motion-ease); }
+body[data-theme="dark"] { background: #171a16; }
+h1, h2, h3, p { margin: 0; }
+button, input { font: inherit; }
+button { border: 0; color: inherit; background: none; cursor: pointer; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.page-head { max-width: 1480px; margin: 0 auto 26px; }
+.page-head h1 { font-size: 25px; letter-spacing: -.02em; font-weight: 700; }
+.page-head p { max-width: 830px; color: #4d4a40; margin-top: 6px; }
+[data-theme="dark"] .page-head p { color: #bcb8ac; }
+.toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+.toolbar button { padding: 6px 10px; border-radius: 8px; border: 1px solid #bdb8aa; background: #ece9df; color: #4c4a42; transition: all var(--motion-quick) var(--motion-ease); }
+.toolbar button:hover { background: #f8f7ef; transform: translateY(-1px); }
+.toolbar button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink); }
+[data-theme="dark"] .toolbar button { background: #2e332d; border-color: #626454; color: #d3cfbf; }
+[data-theme="dark"] .toolbar button:hover { background: #3a4037; }
+.stage { max-width: 1480px; margin: 0 auto; display: grid; grid-template-columns: 384px 1fr; gap: 36px; align-items: start; }
+.col { display: flex; flex-direction: column; gap: 12px; }
+.cap { font-size: 13px; color: #4d4a40; font-weight: 650; }
+.cap span { display: block; color: #777265; font-weight: 450; margin-top: 1px; }
+[data-theme="dark"] .cap, [data-theme="dark"] .cap span { color: #c4c0b4; }
+.demo-panel { position: relative; width: 384px; min-height: 680px; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--paper); box-shadow: 0 10px 30px #2a28201f; transition: background-color var(--motion-standard) var(--motion-ease), border-color var(--motion-standard) var(--motion-ease), box-shadow var(--motion-standard) var(--motion-ease); }
+.top { display: flex; align-items: center; gap: 10px; padding: 14px 14px 10px 18px; }
+.seg { display: flex; padding: 3px; flex: 1; border-radius: 10px; background: var(--sidebar); }
+.seg button { flex: 1; padding: 5px 0; border-radius: 8px; color: var(--muted); font-weight: 550; transition: all var(--motion-quick) var(--motion-ease); }
+.seg button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px #2a282014; }
+.ib { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; color: var(--muted); transition: all var(--motion-quick) var(--motion-ease); }
+.ib:hover { background: var(--hover); color: var(--ink); }
+.ib:active, .chip:active, .task-check:active, .toast button:active { transform: scale(.96); }
+.date { display: flex; align-items: baseline; justify-content: space-between; padding: 6px 18px 2px; }
+.date h2 { font-size: 22px; font-weight: 650; }
+.date span { font-size: 13px; color: var(--muted); }
+.chips { display: flex; gap: 6px; padding: 10px 18px 12px; }
+.chip { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); transition: all var(--motion-quick) var(--motion-ease); }
+.chip:hover { background: var(--hover); }
+.chip.on { border-color: var(--ink); background: var(--ink); color: var(--surface); }
+.add { display: flex; align-items: center; gap: 8px; height: 44px; margin: 0 14px 6px; padding: 0 8px 0 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); color: var(--muted); }
+.add .plus { color: var(--accent); font-size: 21px; }
+.add input { min-width: 0; flex: 1; border: 0; outline: 0; background: transparent; color: var(--ink); }
+.add .tag { padding: 3px 8px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-ink); font-size: 12px; }
+.list { flex: 1; overflow: hidden; padding: 4px 14px; }
+.sec { display: flex; align-items: center; gap: 6px; padding: 12px 4px 4px; color: var(--muted); font-size: 13px; font-weight: 650; }
+.sec.bad { color: var(--danger); }
+.sec i { font-style: normal; font-weight: 500; }
+.task { display: grid; grid-template-columns: 30px 1fr; padding: 9px 4px; border-radius: 10px; transition: background-color var(--motion-quick) var(--motion-ease), transform var(--motion-standard) var(--motion-ease), opacity var(--motion-standard) var(--motion-ease); }
+.task:hover { background: var(--hover); }
+.task.moving { animation: task-move var(--motion-standard) var(--motion-emphasis); }
+.task.done { opacity: .65; }
+.task.done .task-title { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--line-strong); }
+.task-check { width: 18px; height: 18px; margin-top: 2px; border: 1.6px solid #8e8572; border-radius: 50%; transition: all var(--motion-standard) var(--motion-emphasis); }
+.task-check.done { display: grid; place-items: center; border-color: var(--accent); background: var(--accent); color: white; animation: check-in var(--motion-standard) var(--motion-emphasis); font-size: 11px; }
+.task-main { text-align: left; }
+.task-title { font-size: 15px; font-weight: 550; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; color: var(--muted); font-size: 12px; }
+.pill { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 6px; background: var(--sidebar); }
+.pill.over { background: var(--danger-soft); color: var(--danger); font-weight: 650; }
+.pill.rem { background: var(--accent-soft); color: var(--accent-ink); }
+.foot { display: flex; justify-content: space-between; align-items: center; padding: 10px 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+.value-change { animation: value-change var(--motion-standard) var(--motion-emphasis); }
+@keyframes check-in { 0% { transform: scale(.82); opacity: .5; } 70% { transform: scale(1.08); } 100% { transform: scale(1); opacity: 1; } }
+@keyframes value-change { 0% { transform: translateY(2px); opacity: .45; } 100% { transform: translateY(0); opacity: 1; } }
+@keyframes task-move { 0% { transform: translateY(5px); opacity: .55; } 100% { transform: translateY(0); opacity: .65; } }
+.toast { position: absolute; left: 14px; right: 14px; bottom: 54px; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 10px; background: var(--ink); color: var(--surface); box-shadow: 0 8px 22px #2a28203a; opacity: 0; transform: translateY(8px) scale(.985); pointer-events: none; transition: all var(--motion-standard) var(--motion-ease); }
+.toast.show { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+.toast.error { background: var(--danger); color: #fff8f4; }
+.toast span { flex: 1; }
+.toast button { color: var(--accent-soft); font-size: 13px; }
+.panel-hidden { display: none; }
+.notes-panel { min-height: 330px; }
+.note-search { display: flex; align-items: center; gap: 8px; margin: 0 18px 10px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); }
+.note-search input { width: 100%; border: 0; outline: 0; background: transparent; color: var(--ink); }
+.note { display: block; width: calc(100% - 28px); margin: 0 14px 8px; padding: 10px 12px; text-align: left; border: 1px solid transparent; border-radius: 10px; background: transparent; transition: all var(--motion-quick) var(--motion-ease); }
+.note:hover, .note.on { border-color: var(--line); background: var(--surface); }
+.note h3 { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; }
+.note h3 small { flex: 0 0 auto; color: var(--muted); font-size: 12px; font-weight: 450; }
+.note p { max-height: 43px; margin-top: 4px; overflow: hidden; color: var(--muted); font-size: 13px; white-space: pre-wrap; }
+.note .star { margin-right: 5px; color: var(--accent); }
+.demo-side { display: grid; gap: 18px; }
+.story { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.card { min-height: 178px; padding: 18px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--paper); box-shadow: 0 8px 22px #2a282013; transition: all var(--motion-standard) var(--motion-ease); }
+.card:hover { transform: translateY(-2px); box-shadow: 0 12px 28px #2a282026; }
+.card h2 { font-size: 16px; font-weight: 650; }
+.card p { margin-top: 6px; color: var(--muted); }
+.state-row { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+.state { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border-radius: 6px; color: var(--accent-ink); background: var(--accent-soft); font-size: 12px; }
+.state.warn { color: var(--warn); background: var(--warn-soft); }
+.state.error { color: var(--danger); background: var(--danger-soft); }
+.state i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.timeline { display: grid; gap: 8px; margin-top: 14px; }
+.timeline-row { display: grid; grid-template-columns: 46px 1fr; gap: 10px; align-items: center; color: var(--muted); font-size: 12px; }
+.timeline-row b { padding: 7px 9px; border-left: 3px solid var(--accent); border-radius: 7px; background: var(--accent-soft); color: var(--accent-ink); font-weight: 550; }
+.timeline-row.over b { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
+.notice-demo { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center; margin-top: 14px; padding: 12px; border-radius: 10px; background: var(--sidebar); }
+.notice-demo b { display: block; font-weight: 650; }
+.notice-demo small { color: var(--muted); }
+.notice-demo .actions { display: flex; gap: 6px; }
+.small-btn { padding: 6px 9px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); transition: all var(--motion-quick) var(--motion-ease); }
+.small-btn:hover { background: var(--hover); transform: translateY(-1px); }
+.small-btn.primary { border-color: var(--accent); background: var(--accent); color: white; }
+[data-theme="dark"] .small-btn.primary { color: #20291f; }
+.step-list { display: grid; gap: 8px; margin-top: 14px; }
+.step { display: grid; grid-template-columns: 26px 1fr; gap: 8px; align-items: start; color: var(--muted); }
+.step-num { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-ink); font-size: 12px; font-weight: 700; }
+.demo-event { min-height: 130px; padding: 16px 18px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--paper); }
+.demo-event h2 { font-size: 16px; font-weight: 650; }
+.event-log { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.event { padding: 4px 8px; border-radius: 6px; background: var(--sidebar); color: var(--muted); font-size: 12px; animation: value-change var(--motion-standard) var(--motion-emphasis); }
+.collapsed-wrap { display: flex; gap: 18px; align-items: center; min-height: 180px; padding: 18px; border-radius: 14px; background: #c3c0b6; }
+[data-theme="dark"] .collapsed-wrap { background: #242821; }
+.handle-demo { width: 30px; height: 96px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--line-strong); border-right: 0; border-radius: 12px 0 0 12px; background: var(--paper); color: var(--accent); box-shadow: 0 6px 16px #2a282024; }
+.handle-demo .bar { width: 4px; height: 26px; border-radius: 2px; background: var(--accent); }
+.handle-demo b { color: var(--danger); font-size: 12px; }
+.handle-copy { color: #4d4a40; }
+[data-theme="dark"] .handle-copy { color: #ccc7b8; }
+.handle-copy strong { display: block; font-weight: 650; }
+.motion-spec { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 14px; }
+.token { padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+.token b { display: block; font-size: 16px; }
+.token small { color: var(--muted); }
+@media (max-width: 980px) { body { padding: 24px 18px 46px; } .stage { grid-template-columns: 1fr; } .demo-panel { width: min(100%, 384px); } .demo-side { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .story { grid-template-columns: 1fr; } .motion-spec { grid-template-columns: repeat(2, 1fr); } }
+[data-reduced="true"] *, [data-reduced="true"] *::before, [data-reduced="true"] *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+[data-reduced="true"] * { transform: none !important; }
+</style>
+</head>
+<body>
+<header class="page-head">
+  <h1>WithPin 状态变化与动效方向</h1>
+  <p>复杂留给系统。用户只需要看懂事情从哪里来、现在是什么状态、下一步可以做什么。下面的 Demo 把同一套语言放进待办、便签、通知和侧栏状态里。</p>
+  <div class="toolbar" aria-label="Demo 控制">
+    <button id="theme-toggle" type="button">切换深色</button>
+    <button id="motion-toggle" type="button">减少动态效果</button>
+    <button id="reset-demo" type="button">重置状态</button>
+  </div>
+</header>
+<main class="stage">
+  <div class="col">
+    <div class="cap">① WithPin 主面板<span>点击任务、切换便签、输入搜索，观察状态如何自己交代清楚。</span></div>
+    <section class="demo-panel" id="demo-panel">
+      <header class="top">
+        <nav class="seg" aria-label="主视图"><button class="on" data-view="tasks">待办</button><button data-view="notes">便签</button></nav>
+        <button class="ib" type="button" title="设置">⚙</button>
+        <button class="ib" id="collapse" type="button" title="收起">‹</button>
+      </header>
+      <div id="tasks-view">
+        <div class="date"><h2>今天</h2><span id="summary">周二 · 2 项待做</span></div>
+        <nav class="chips" aria-label="待办时间"><button class="chip on">今天</button><button class="chip">本周</button><button class="chip">待安排</button><button class="chip">全部</button></nav>
+        <form class="add" id="quick-add"><button class="plus" type="submit" aria-label="添加待办">＋</button><input id="quick-input" placeholder="记一件事，回车添加" autocomplete="off"><button class="tag" type="button">今天截止</button></form>
+        <div class="list" id="task-list">
+          <div class="sec bad">逾期 <i id="over-count">1</i></div>
+          <div id="open-tasks">
+            <div class="task" data-task="reply"><button class="task-check" type="button" aria-label="完成回电话"> </button><button class="task-main" type="button"><span class="task-title">给客户回电话</span><span class="meta"><span class="pill over">逾期 · 昨天 16:30</span><span class="pill rem">提醒已错过</span></span></button></div>
+            <div class="sec">今天 <i>2</i></div>
+            <div class="task" data-task="quote"><button class="task-check" type="button" aria-label="完成报价单"> </button><button class="task-main" type="button"><span class="task-title">修改报价单</span><span class="meta"><span class="pill">13:00 截止</span><span class="pill rem">11:30 提醒</span></span></button></div>
+            <div class="task" data-task="sync"><button class="task-check" type="button" aria-label="完成同步待办"> </button><button class="task-main" type="button"><span class="task-title">同步给团队</span><span class="meta"><span class="pill">16:00 截止</span><span class="pill">来自 WithType</span></span></button></div>
+          </div>
+          <details class="done-group" id="done-group"><summary class="sec">已完成 · <i id="done-count">1</i></summary><div id="completed-tasks"><div class="task done" data-task="archive"><button class="task-check done" type="button" aria-label="重新打开会议安排">✓</button><button class="task-main" type="button"><span class="task-title">确认会议安排</span><span class="meta"><span class="pill">今天 10:00 完成</span></span></button></div></div></details>
+        </div>
+        <footer class="foot"><span>已完成入口在这里</span><span id="week-summary">本周还有 5 项</span></footer>
+      </div>
+      <div id="notes-view" class="panel-hidden">
+        <div class="note-search"><span>⌕</span><input id="note-search" placeholder="搜索标题或正文"></div>
+        <div id="note-list">
+          <button class="note on" type="button"><h3><span><span class="star">置顶</span>项目想法</span><small>刚刚</small></h3><p>把语音结果变成一条可确认的待办，回到 WithPin 后继续处理。</p></button>
+          <button class="note" type="button"><h3><span>周五复盘</span><small>11月24日</small></h3><p>完成后的事情要有回顾入口。时间轴先从截止时间开始。</p></button>
+          <button class="note" type="button"><h3><span>Windows 通知</span><small>11月23日</small></h3><p>通知按钮直接完成或稍后提醒，系统负责计算具体时间。</p></button>
+        </div>
+        <footer class="foot"><span id="note-status">已保存</span><span id="note-size">46 字</span></footer>
+      </div>
+      <div class="toast" id="toast"><span id="toast-text">已添加，今天 23:59 截止</span><button id="toast-action" type="button">改时间</button></div>
+    </section>
+  </div>
+  <div class="demo-side">
+    <div class="story">
+      <article class="card">
+        <h2>待办完成</h2>
+        <p>勾选先给确认，随后让任务移动到已完成区域。用户不需要猜发生了什么。</p>
+        <div class="state-row"><span class="state"><i></i>点击圆圈</span><span class="state" id="task-state">等待操作</span></div>
+      </article>
+      <article class="card">
+        <h2>时间轴入口</h2>
+        <p>截止时间负责排顺序，提醒时间只负责告诉用户什么时候开始处理。</p>
+        <div class="timeline"><div class="timeline-row over"><span>09:00</span><b>回电话 · 已逾期</b></div><div class="timeline-row"><span>13:00</span><b>修改报价单</b></div><div class="timeline-row"><span>16:00</span><b>同步给团队</b></div></div>
+      </article>
+      <article class="card">
+        <h2>便签自动保存</h2>
+        <p>输入时只改变状态文字和字数，不让编辑器大幅跳动。</p>
+        <div class="state-row"><button class="small-btn" id="save-state" type="button">模拟保存</button><span class="state" id="save-state-label"><i></i>已保存</span></div>
+      </article>
+      <article class="card">
+        <h2>通知回执</h2>
+        <p>系统通知出现后，常用动作直接在通知里完成。</p>
+        <div class="notice-demo"><div><b>修改报价单</b><small>现在提醒 · 需要处理</small></div><div class="actions"><button class="small-btn" id="snooze" type="button">稍后</button><button class="small-btn primary" id="finish-notice" type="button">完成</button></div></div>
+      </article>
+    </div>
+    <section class="card">
+      <h2>WithType → WithPin</h2>
+      <p>联动只把需要用户确认的东西交给用户。来源、标题和时间进入 WithPin 后保持同一条关系。</p>
+      <div class="step-list"><div class="step"><span class="step-num">1</span><span>WithType 送来语音结果和原文入口。</span></div><div class="step"><span class="step-num">2</span><span>WithPin 把内容变成一条可编辑草稿。</span></div><div class="step"><span class="step-num">3</span><span>用户确认后保存，失败时保留原草稿。</span></div></div>
+      <div class="state-row"><span class="state" id="link-state"><i></i>已连接</span><button class="small-btn" id="link-demo" type="button">模拟保存回执</button></div>
+    </section>
+    <section class="collapsed-wrap" id="collapsed-wrap">
+      <div class="handle-demo" id="handle-demo"><span class="bar"></span><b>1</b></div>
+      <div class="handle-copy"><strong>收起页签</strong><span>逾期数量留在边缘。点击后从同一位置展开，不让用户失去上下文。</span></div>
+    </section>
+    <section class="demo-event">
+      <h2>当前状态变化</h2>
+      <div class="event-log" id="event-log"><span class="event">面板就绪</span><span class="event">今天 · 2 项待做</span></div>
+      <div class="motion-spec"><div class="token"><b>120ms</b><small>快速反馈</small></div><div class="token"><b>180ms</b><small>标准变化</small></div><div class="token"><b>240ms</b><small>内容进入</small></div><div class="token"><b>0ms</b><small>拖动跟手</small></div></div>
+    </section>
+  </div>
+</main>
+<script>
+(() => {
+  const body = document.body;
+  const panel = document.querySelector('#demo-panel');
+  const openTasks = document.querySelector('#open-tasks');
+  const completedTasks = document.querySelector('#completed-tasks');
+  const doneGroup = document.querySelector('#done-group');
+  const toast = document.querySelector('#toast');
+  const toastText = document.querySelector('#toast-text');
+  const log = document.querySelector('#event-log');
+  let toastTimer;
+  let collapsed = false;
+  const addEvent = text => {
+    const item = document.createElement('span');
+    item.className = 'event';
+    item.textContent = text;
+    log.prepend(item);
+    while (log.children.length > 5) log.lastElementChild.remove();
+  };
+  const showToast = (text, action = true) => {
+    clearTimeout(toastTimer);
+    toastText.textContent = text;
+    document.querySelector('#toast-action').hidden = !action;
+    toast.classList.remove('show');
+    requestAnimationFrame(() => toast.classList.add('show'));
+    toastTimer = setTimeout(() => toast.classList.remove('show'), 3200);
+  };
+  const refreshSummary = () => {
+    const open = [...openTasks.querySelectorAll('.task:not(.done)')].length;
+    document.querySelector('#summary').textContent = `周二 · ${open} 项待做`;
+    document.querySelector('#over-count').textContent = [...openTasks.querySelectorAll('.task[data-task="reply"]:not(.done)')].length;
+    document.querySelector('#done-count').textContent = completedTasks.querySelectorAll('.task').length;
+    document.querySelector('#summary').classList.remove('value-change');
+    void document.querySelector('#summary').offsetWidth;
+    document.querySelector('#summary').classList.add('value-change');
+  };
+  document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => {
+    document.querySelectorAll('[data-view]').forEach(item => item.classList.toggle('on', item === button));
+    document.querySelector('#tasks-view').classList.toggle('panel-hidden', button.dataset.view !== 'tasks');
+    document.querySelector('#notes-view').classList.toggle('panel-hidden', button.dataset.view !== 'notes');
+    addEvent(button.dataset.view === 'tasks' ? '回到待办列表' : '打开便签列表');
+  }));
+  document.querySelectorAll('.task-check').forEach(button => button.addEventListener('click', event => {
+    const row = event.currentTarget.closest('.task');
+    const title = row.querySelector('.task-title').textContent;
+    const done = !row.classList.contains('done');
+    row.classList.toggle('done', done);
+    event.currentTarget.classList.toggle('done', done);
+    event.currentTarget.textContent = done ? '✓' : '';
+    row.classList.remove('moving');
+    void row.offsetWidth;
+    row.classList.add('moving');
+    document.querySelector('#task-state').textContent = done ? '已完成' : '已恢复';
+    addEvent(done ? `完成：${title}` : `恢复：${title}`);
+    refreshSummary();
+    if (done) {
+      setTimeout(() => {
+        completedTasks.append(row);
+        doneGroup.open = true;
+        refreshSummary();
+      }, 180);
+    } else {
+      openTasks.append(row);
+      refreshSummary();
+    }
+    showToast(done ? '已完成，任务移入已完成记录' : '已恢复，任务回到待做列表', false);
+  }));
+  document.querySelectorAll('.task-main').forEach(button => button.addEventListener('click', event => {
+    const title = event.currentTarget.querySelector('.task-title').textContent;
+    showToast(`${title} · 打开待办详情`, true);
+    addEvent(`打开详情：${title}`);
+  }));
+  document.querySelector('#quick-add').addEventListener('submit', event => {
+    event.preventDefault();
+    const input = document.querySelector('#quick-input');
+    const title = input.value.trim();
+    if (!title) return;
+    const row = document.createElement('div');
+    row.className = 'task moving';
+    row.dataset.task = 'new';
+    row.innerHTML = `<button class="task-check" type="button" aria-label="完成${title}"></button><button class="task-main" type="button"><span class="task-title"></span><span class="meta"><span class="pill">今天 23:59 截止</span></span></button>`;
+    row.querySelector('.task-title').textContent = title;
+    openTasks.append(row);
+    row.querySelector('.task-check').addEventListener('click', event => {
+      row.classList.toggle('done');
+      event.currentTarget.classList.toggle('done');
+      event.currentTarget.textContent = row.classList.contains('done') ? '✓' : '';
+      refreshSummary();
+    });
+    row.querySelector('.task-main').addEventListener('click', () => showToast(`${title} · 打开待办详情`, true));
+    input.value = '';
+    refreshSummary();
+    addEvent(`新增：${title}`);
+    showToast('已添加，今天 23:59 截止', true);
+  });
+  document.querySelector('#toast-action').addEventListener('click', () => {
+    showToast('已打开详情，可直接改成明天上午', false);
+    addEvent('改时间：明天上午');
+  });
+  document.querySelector('#save-state').addEventListener('click', () => {
+    const label = document.querySelector('#save-state-label');
+    label.textContent = '正在保存…';
+    label.classList.add('value-change');
+    addEvent('便签正在保存');
+    setTimeout(() => {
+      label.textContent = '已保存';
+      label.classList.remove('value-change');
+      void label.offsetWidth;
+      label.classList.add('value-change');
+      addEvent('便签已保存');
+    }, 520);
+  });
+  document.querySelector('#snooze').addEventListener('click', () => {
+    document.querySelector('.notice-demo small').textContent = '明天上午提醒';
+    addEvent('通知：改为明天上午');
+    showToast('已改为明天上午提醒', false);
+  });
+  document.querySelector('#finish-notice').addEventListener('click', () => {
+    document.querySelector('.notice-demo').style.opacity = '.55';
+    addEvent('通知：已完成');
+    showToast('已完成，通知已收起', false);
+  });
+  document.querySelector('#link-demo').addEventListener('click', () => {
+    const state = document.querySelector('#link-state');
+    state.textContent = '已保存 · 可打开原文';
+    state.classList.remove('value-change');
+    void state.offsetWidth;
+    state.classList.add('value-change');
+    addEvent('WithType → WithPin 已回执');
+  });
+  document.querySelector('#collapse').addEventListener('click', () => {
+    collapsed = !collapsed;
+    panel.style.width = collapsed ? '30px' : '384px';
+    panel.style.minHeight = collapsed ? '96px' : '680px';
+    panel.style.borderRadius = collapsed ? '12px 0 0 12px' : '14px';
+    panel.querySelectorAll(':scope > *').forEach(child => child.style.opacity = collapsed ? '0' : '1');
+    document.querySelector('#collapsed-wrap').animate([{ opacity: .65 }, { opacity: 1 }], { duration: 180, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    addEvent(collapsed ? '侧栏已收起' : '侧栏已展开');
+    if (!collapsed) setTimeout(() => {
+      panel.removeAttribute('style');
+      panel.querySelectorAll(':scope > *').forEach(child => child.style.opacity = '');
+    }, 220);
+  });
+  document.querySelector('#handle-demo').addEventListener('click', () => {
+    if (!collapsed) return;
+    collapsed = false;
+    panel.removeAttribute('style');
+    panel.querySelectorAll(':scope > *').forEach(child => child.style.opacity = '');
+    addEvent('从原位置展开侧栏');
+  });
+  document.querySelector('#note-search').addEventListener('input', event => {
+    const term = event.target.value.trim().toLocaleLowerCase();
+    document.querySelectorAll('.note').forEach(note => {
+      note.hidden = term && !note.textContent.toLocaleLowerCase().includes(term);
+    });
+    addEvent(term ? `搜索便签：${term}` : '清除便签搜索');
+  });
+  document.querySelector('#theme-toggle').addEventListener('click', event => {
+    const dark = body.dataset.theme !== 'dark';
+    body.dataset.theme = dark ? 'dark' : 'light';
+    event.currentTarget.textContent = dark ? '切换浅色' : '切换深色';
+    addEvent(dark ? '切换到深色模式' : '切换到浅色模式');
+  });
+  document.querySelector('#motion-toggle').addEventListener('click', event => {
+    const reduced = body.dataset.reduced !== 'true';
+    body.dataset.reduced = reduced ? 'true' : 'false';
+    event.currentTarget.classList.toggle('on', reduced);
+    event.currentTarget.textContent = reduced ? '恢复动效' : '减少动态效果';
+    addEvent(reduced ? '减少动态效果已开启' : '恢复细腻动效');
+  });
+  document.querySelector('#reset-demo').addEventListener('click', () => window.location.reload());
+})();
+</script>
+</body>
+</html>
