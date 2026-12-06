@@ -1,37 +1,100 @@
+<div align="center">
+
 # WithPin · 续页
 
-WithPin 是一款贴在桌面边缘的待办与便签 App，优先支持 Windows。待办可回车快速添加，截止和提醒时间可以单独设置。便签会自动保存，选中文字可以转成待办。
+**轻巧贴在桌面边缘的待办与便签**
 
-## 项目结构
+[简体中文](README.md) · [English](README.en.md)
 
-- `windows/`：Windows Electron 客户端、测试和构建脚本。
-- `macos/`：macOS Swift 客户端、测试和构建脚本。
-- `common/`：两端共用的 WithType 联动协议和数据格式约定。
-- `docs/`：产品文档、设计稿和验收记录。
-- `dist/`：本地构建生成的安装包和预览产物。
+[![License: MIT](https://img.shields.io/badge/License-MIT-365a42?style=flat-square)](LICENSE)
+[![Windows](https://img.shields.io/badge/Windows-Electron%20x64-365a42?style=flat-square)](#开发与构建)
+[![macOS](https://img.shields.io/badge/macOS-Native%20Swift-252b22?style=flat-square)](#开发与构建)
+[![Suite: WithType](https://img.shields.io/badge/Suite-WithType-365a42?style=flat-square)](../withtype/README.md)
 
-## Windows x64 试用
+[核心特性](#核心特性) · [视频演示](#视频演示) · [快速开始](#快速开始) · [开发构建](#开发与构建) · [开源协议](#开源协议)
 
-完整解压 `dist/WithPin-Windows-x64.zip`，打开 `WithPin.exe`。软件首次启动会为当前用户注册开始菜单快捷方式和 WithPin 任务链接。点屏幕边缘的小把手或系统托盘图标展开侧栏。点图钉保持展开，点右上角的 × 隐藏到托盘。
+<br />
 
-- 设置支持左右贴边、登录时启动、导出和恢复备份。
-- 待办和便签存放在 `%LOCALAPPDATA%\WithPin\WithPin.sqlite`。自动快照放在同目录的 `Backups`，保留最近七份每日备份。导入备份前另存当前数据。
-- Windows 试用版的到点提醒需要 WithPin 保持运行。隐藏到托盘后继续提醒，退出程序后暂停。重开应用会恢复未来提醒。
+<img src="docs/media/today.png" alt="WithPin 今日待办" width="240" />
+&nbsp;&nbsp;
+<img src="docs/media/notes.png" alt="WithPin 便签列表" width="240" />
+&nbsp;&nbsp;
+<img src="docs/media/dark.png" alt="WithPin 深色模式" width="240" />
 
-## 与 WithType 联动
+</div>
 
-1. 打开 WithPin，在「设置」开启「允许本机 WithType 创建待办」。
-2. 打开含联动功能的 WithType，在「服务设置 → 与 WithPin 联动」点击「连接 WithPin」。
-3. 在语音结果卡或历史记录点击「存为待办」，核对标题和时间，按需附上原文摘录，再确认保存。
-4. 用「打开待办」进入 WithPin 的任务详情。随历史记录带来的原文链接可返回 WithType 对应条目。
+**WithPin（续页）** 是一款贴在屏幕边缘的轻量桌面待办与随手便签。平时隐于屏幕边缘，点一下展开记事，写完或勾掉即收回，让你随时回到手头的工作。数据纯本地存储，并可与同套件的 **[WithType](../withtype/README.md)** 本地联动，一句话口述直达待办。
 
-联动通过当前电脑完成。Windows 版在本机回环上提供接口，用当前用户目录里的临时令牌验证连接。macOS 版用私有 Unix 套接字。WithPin 会记录已保存的提交编号。保存结果待确认时，用原草稿重试会返回同一条待办。两款 App 重启后手动重新创建草稿会分配新的编号。
+---
 
-## 构建与验证
+## 视频演示
 
-- 在 WithPin 根目录运行 `bash windows/build.sh`，生成 Windows x64 解压试用包。已下载官方运行时的情况下可把对应 ZIP 路径作为参数。脚本检查运行时的 SHA-256。
-- 在 Windows 的 WithType 工程根目录运行 `npm ci` 和 `npm run desktop:build`，生成包含联动功能的 Windows 构建。
-- macOS 原生版可运行 `bash macos/build.sh`，产物为 `dist/WithPin.app`。数据库位于 `~/Library/Application Support/WithPin/WithPin.sqlite`。
-- 在 WithPin 根目录运行 `node --test windows/tests/core.test.cjs` 验证 Windows 备份恢复和本机联动。需要支持 `node:sqlite` 的 Node 版本和本机回环访问。在 `macos/` 目录运行 `swift test` 验证 macOS 存储和连接。
+<div align="center">
+  <a href="promo-video/WithPin-19.4s-Vertical-Soft.mp4" title="点击观看完整 1080×1920 60fps 有声宣传片">
+    <img src="docs/media/promo-preview.gif" alt="WithPin 产品宣传片预览" width="320" />
+  </a>
+  <br />
+  <sub>点击动图观看完整高清宣传片：<code>promo-video/WithPin-19.4s-Vertical-Soft.mp4</code></sub>
+</div>
 
-Windows 实机验收依次检查首次打开时的贴边位置、托盘展开、不同显示器缩放、提醒点击跳转，以及两款 Windows App 之间的待办与原文往返。
+---
+
+## 核心特性
+
+* **屏幕贴边，轻呼出、用完即隐**
+  * 默认吸附屏幕左/右边缘，仅露出一枚极简把手；点击图钉即可固定，按 `Esc` 收回托盘。
+* **回车即记事，提醒与期限一目了然**
+  * 输入框直接回车加入「今天」清单，支持截止日期与本地定时提醒，自动归类逾期、今天、本周与待安排事项。
+* **便签随手记，选中文字一键转待办**
+  * 自动保存便签，支持置顶与全文搜索；选中便签内任意句子点击「存为待办」（或 `Ctrl+/`），即可带原文出处直接转为待办。
+* **纯本地 SQLite 与 7 日自动快照**
+  * 所有数据保存在本地（Windows：`%LOCALAPPDATA%\WithPin\WithPin.sqlite`；macOS：`~/Library/Application Support/WithPin/WithPin.sqlite`），每日自动备份保留最近 7 份，支持手动导出与恢复。
+* **与 WithType 本地语音联动**
+  * 通过本机私有 IPC（Windows 本地回环令牌 / macOS 私有 Unix Socket）与 [WithType](../withtype/README.md) 直连，支持语音口述直接生成待办，并可一键跳回原口述历史上下文。
+
+<div align="center">
+  <img src="docs/media/note-editor.png" alt="WithPin 便签选中转待办" width="340" />
+</div>
+
+---
+
+## 快速开始
+
+### 与 WithType 配对联动
+
+1. 打开 WithPin，在「设置」中开启 **「允许本机 WithType 创建待办」**。
+2. 打开 WithType，进入 **「设置 → 语音与模型 → 与 WithPin 联动」** 点击 **「连接 WithPin」**。
+3. 口述待办后，即可在 WithPin 中直接查看、编辑时间或点击溯源返回原录音记录。
+
+---
+
+## 开发与构建
+
+### 目录结构
+
+* `windows/` — Windows Electron 客户端、测试与构建脚本
+* `macos/` — macOS 原生 Swift 客户端、测试与构建脚本
+* `common/` — 跨端共用的 WithType 联动协议与数据契约
+* `docs/` — 产品设计文档与媒体资源
+
+### 构建与测试命令
+
+```bash
+# 构建 Windows x64 安装/便携包（产物位于 dist/WithPin-Windows-x64.zip）
+bash windows/build.sh
+
+# 运行 Windows 核心与联动测试
+node --test windows/tests/core.test.cjs
+
+# 构建 macOS 原生应用（产物位于 dist/WithPin.app）
+bash macos/build.sh
+
+# 运行 macOS Swift 单元测试
+cd macos && swift test
+```
+
+---
+
+## 开源协议
+
+本项目基于 **[MIT License](LICENSE)** 开源。
