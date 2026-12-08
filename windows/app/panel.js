@@ -846,10 +846,21 @@ function renderNoteEditor() {
 }
 
 function renderSettings() {
-  const { pinned, side, allowWithType, startup } = state.settings;
+  const { pinned, side, allowWithType, startup, displayMode, displayId } = state.settings;
+  const displays = state.displays ?? [];
+  const displayOptions = displays.map(({ id, label, width, height, primary }) => {
+    const selected = displayMode === 'fixed' && id === displayId ? ' selected' : '';
+    return `<option value="${id}"${selected}>${escapeHtml(label)} · ${width}×${height}${primary ? ' · 主屏' : ''}</option>`;
+  }).join('');
+  const disconnected = displayMode === 'fixed' && !displays.some(display => display.id === displayId);
   content.innerHTML = `<div class="form settings-page"><header class="form-head"><h1>设置</h1><button class="text-button" data-page="tasks">返回待办</button></header>
     <section class="settings-card"><h2>侧栏</h2>
       <div class="setting"><span>屏幕位置</span><div class="seg-inline" role="group" aria-label="屏幕位置"><button type="button" class="${side !== 'left' ? 'on' : ''}" data-action="setting-choice" data-setting="side" data-value="right">右侧</button><button type="button" class="${side === 'left' ? 'on' : ''}" data-action="setting-choice" data-setting="side" data-value="left">左侧</button></div></div>
+      <div class="setting-divider"></div>
+      <label class="setting"><span>所在显示器</span><select id="display-choice">
+        <option value="follow">跟随鼠标所在屏幕</option>${displayOptions}
+        ${disconnected ? '<option value="disconnected" selected disabled>指定显示器未连接 · 暂用主屏</option>' : ''}
+      </select></label>
       <div class="setting-divider"></div>
       <label class="setting"><span><strong>保持侧栏展开</strong><small>切到其他应用时不自动收起</small></span><input class="switch" data-setting="pinned" type="checkbox" ${pinned ? 'checked' : ''}></label>
       <div class="setting-divider"></div>
@@ -1385,6 +1396,13 @@ app.addEventListener('change', event => {
 });
 app.addEventListener('change', event => {
   const { target } = event;
+  if (target.id === 'display-choice') {
+    run(async () => {
+      try { await api.setDisplay(target.value === 'follow' ? null : Number(target.value)); }
+      catch (error) { render(); throw error; }
+    });
+    return;
+  }
   if (target.dataset.setting) run(async () => {
     try { await api.setting(target.dataset.setting, target.type === 'checkbox' ? target.checked : target.value); }
     catch (error) { render(); throw error; }
@@ -1578,6 +1596,7 @@ api.onState(updated => {
     return;
   }
   const settingsChanged = JSON.stringify(state.settings) !== JSON.stringify(updated.settings) ||
+    JSON.stringify(state.displays) !== JSON.stringify(updated.displays) ||
     state.bridgeError !== updated.bridgeError || state.lastBackup !== updated.lastBackup || state.notificationSetup !== updated.notificationSetup;
   if (!updated.expanded && state.expanded && page === 'note-editor') flushNote();
   state = updated;

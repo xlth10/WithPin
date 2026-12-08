@@ -3,6 +3,18 @@ import SwiftUI
 import UserNotifications
 import WithPinCore
 
+struct PinDisplay: Identifiable, Equatable {
+    let id: CGDirectDisplayID
+    let name: String
+    let width: Int
+    let height: Int
+    let isPrimary: Bool
+
+    var label: String { "\(name) · \(width)×\(height)\(isPrimary ? " · 主屏" : "")" }
+}
+
+enum PinDisplayMode: String { case follow, fixed }
+
 @MainActor
 final class PinModel: ObservableObject {
     static let notificationCategory = "WITHPIN_TASK_REMINDER"
@@ -17,6 +29,9 @@ final class PinModel: ObservableObject {
     @Published var tab: PinTab = .tasks
     @Published var route: PinRoute = .list
     @Published var side: PinSide = .right { didSet { defaults.set(side.rawValue, forKey: "side") } }
+    @Published private(set) var displayMode: PinDisplayMode
+    @Published private(set) var displayID: CGDirectDisplayID?
+    @Published private(set) var displays: [PinDisplay] = []
     @Published var pinned = false { didSet { defaults.set(pinned, forKey: "pinned") } }
     @Published private(set) var linked = false
     @Published var notice = ""
@@ -36,8 +51,32 @@ final class PinModel: ObservableObject {
     init(root: URL, defaults: UserDefaults = .standard) {
         self.root = root
         self.defaults = defaults
+        let savedDisplay = (defaults.object(forKey: "display") as? NSNumber)?.uint32Value
+        displayID = savedDisplay
+        // The previous display picker only wrote this ID after an explicit selection.
+        displayMode = defaults.string(forKey: "displayMode").flatMap(PinDisplayMode.init(rawValue:))
+            ?? (savedDisplay == nil ? .follow : .fixed)
         side = PinSide(rawValue: defaults.string(forKey: "side") ?? "") ?? .right
         pinned = defaults.bool(forKey: "pinned")
+    }
+
+    func setDisplay(_ id: CGDirectDisplayID?) {
+        let mode: PinDisplayMode = id == nil ? .follow : .fixed
+        displayID = id
+        displayMode = mode
+        defaults.set(id.map { NSNumber(value: $0) }, forKey: "display")
+        defaults.set(mode.rawValue, forKey: "displayMode")
+    }
+
+    func refreshDisplays() {
+        displays = NSScreen.screens.compactMap { screen in
+            guard let id = screen.pinDisplayID else { return nil }
+            let mode = CGDisplayCopyDisplayMode(id)
+            return PinDisplay(id: id, name: screen.localizedName,
+                              width: mode?.pixelWidth ?? CGDisplayPixelsWide(id),
+                              height: mode?.pixelHeight ?? CGDisplayPixelsHigh(id),
+                              isPrimary: id == CGMainDisplayID())
+        }
     }
 
     func start() {
@@ -454,6 +493,12 @@ final class PinModel: ObservableObject {
             }
             presentToast("已恢复 \(counts.tasks) 条待办和 \(counts.notes) 张便签")
         } catch { presentToast("恢复失败：\(error.localizedDescription)", isError: true) }
+    }
+}
+
+extension NSScreen {
+    var pinDisplayID: CGDirectDisplayID? {
+        (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
     }
 }
 

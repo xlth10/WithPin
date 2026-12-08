@@ -3,7 +3,8 @@ const { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync
 const { join } = require('node:path');
 const { Store, uuid, historyURL } = require('./store.cjs');
 const { startBridge } = require('./bridge.cjs');
-const { computePanelBounds, computeEdgeBounds, EDGE_WIDTH, EDGE_HEIGHT, EDGE_MARGIN_Y } = require('./window-layout.cjs');
+const { computePanelBounds, computeEdgeBounds, EDGE_MARGIN_Y } = require('./window-layout.cjs');
+const { createFullscreenProbe } = require('./fullscreen-probe.cjs');
 
 const appId = 'app.andthen.withpin';
 const toastActivator = '{A49B1732-C787-4672-8484-605C4678DA87}';
@@ -12,17 +13,19 @@ const icon = join(__dirname, 'pin.png');
 const directory = windows && process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'WithPin') : join(app.getPath('appData'), 'WithPin Preview');
 const backups = join(directory, 'Backups');
 const preferences = join(directory, 'preferences.json');
-let settings = { pinned: false, allowWithType: false, startup: false, side: 'right' };
+let settings = { pinned: false, allowWithType: false, startup: false, side: 'right', displayMode: 'follow', displayId: null };
 let store, panel, edgeWindow, tray, stopBridge, timer;
 let bridgeError = false;
 let lastBackup;
 let backupTimer;
 let expanded = true, quitting = false, dialogOpen = false;
 let route = null;
-let displayId;
 let tabDrag;
 let hideTimer;
 let edgeZTimer;
+let edgeEnabled = false, hiddenForFullscreen = false, checkingFullscreen = false;
+let dockedDisplayId, edgeRevision = 0;
+const fullscreenProbe = windows ? createFullscreenProbe() : null;
 let shownAt = 0;
 const noteWindows = new Map();
 const VALID_SURFACES = new Set(['tasks', 'notes', 'note-editor', 'settings']);
@@ -35,32 +38,87 @@ if (windows) {
   app.setToastActivatorCLSID(toastActivator);
 }
 
-function activeDisplay(pickDisplay = false) {
-  const displays = screen.getAllDisplays();
-  const display = (!pickDisplay && displays.find(item => item.id === displayId)) || screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-  displayId = display.id;
-  return display;
+function activeDisplay() {
+  if (settings.displayMode === 'fixed') {
+    return screen.getAllDisplays().find(display => display.id === settings.displayId) ?? screen.getPrimaryDisplay();
+  }
+  return screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
 }
 
-function positionWindows(pickDisplay = false) {
+function availableDisplays() {
+  const primaryId = screen.getPrimaryDisplay().id;
+  return screen.getAllDisplays().map(({ id, label, bounds, size, scaleFactor }, index) => ({
+    id, label: label || `显示器 ${index + 1}`, bounds, primary: id === primaryId,
+    width: Math.round(size.width * scaleFactor), height: Math.round(size.height * scaleFactor),
+  }));
+}
+
+function setBoundsIfChanged(win, bounds) {
+  const current = win.getBounds();
+  if (Object.keys(bounds).some(key => current[key] !== bounds[key])) win.setBounds(bounds);
+}
+
+function positionWindows(display = activeDisplay()) {
   if (quitting) return;
-  const area = activeDisplay(pickDisplay).workArea;
+  const { id, workArea: area } = display;
+  if (dockedDisplayId !== id) {
+    dockedDisplayId = id;
+    edgeRevision++;
+    if (fullscreenProbe && edgeWindow && !edgeWindow.isDestroyed() && edgeWindow.isVisible() && !hasOpenNote()) edgeWindow.hide();
+  }
   if (panel && !panel.isDestroyed()) {
-    panel.setBounds(computePanelBounds(area, settings.side));
+    setBoundsIfChanged(panel, computePanelBounds(area, settings.side));
   }
   if (edgeWindow && !edgeWindow.isDestroyed()) {
-    edgeWindow.setBounds(computeEdgeBounds(area, settings.side, settings.tabPosition));
+    setBoundsIfChanged(edgeWindow, computeEdgeBounds(area, settings.side, settings.tabPosition));
   }
 }
 
 function raiseEdgeWindow() {
-  if (quitting || expanded || !edgeWindow || edgeWindow.isDestroyed() || !edgeWindow.isVisible()) return;
+  if (hiddenForFullscreen || !edgeWindow.isVisible()) return;
   edgeWindow.setAlwaysOnTop(true, 'screen-saver', 1);
   edgeWindow.moveTop();
 }
 
+function hasOpenNote() {
+  return Array.from(noteWindows.values()).some(win => !win.isDestroyed() && win.isVisible() && !win.isMinimized());
+}
+
+function canShowEdge() {
+  return edgeEnabled && !quitting && !expanded && !hideTimer && edgeWindow && !edgeWindow.isDestroyed();
+}
+
+async function refreshEdge() {
+  if (!canShowEdge() || tabDrag) return;
+  const display = activeDisplay();
+  if (dockedDisplayId !== display.id) positionWindows(display);
+  if (hasOpenNote()) {
+    if (!hiddenForFullscreen && !edgeWindow.isVisible()) edgeWindow.showInactive();
+    return;
+  }
+  if (checkingFullscreen) return;
+  const revision = edgeRevision;
+  checkingFullscreen = true;
+  let fullscreen = false;
+  try {
+    if (fullscreenProbe) fullscreen = await fullscreenProbe.check(edgeWindow.getNativeWindowHandle());
+  } catch (error) {
+    console.warn('WithPin fullscreen check:', error.message);
+  } finally {
+    checkingFullscreen = false;
+  }
+  if (revision !== edgeRevision || !canShowEdge() || hasOpenNote() || tabDrag) return;
+  hiddenForFullscreen = fullscreen;
+  if (hiddenForFullscreen) {
+    if (edgeWindow.isVisible()) edgeWindow.hide();
+  } else {
+    if (!edgeWindow.isVisible()) edgeWindow.showInactive();
+    raiseEdgeWindow();
+  }
+}
+
 function snapshot() {
-  return { ...store.state(), settings, expanded, notificationSetup, bridgeError, route, lastBackup };
+  return { ...store.state(), settings, displays: availableDisplays(), expanded, notificationSetup, bridgeError, route, lastBackup };
 }
 
 function isAllowedSender(webContents) {
@@ -115,6 +173,7 @@ function openNoteWindow(id) {
   noteWindows.set(noteId, win);
   win.on('closed', () => {
     if (noteWindows.get(noteId) === win) noteWindows.delete(noteId);
+    refreshEdge();
   });
   win.loadFile(join(__dirname, 'index.html'), { query: { window: 'note', id: noteId } }).catch(error => {
     console.error('WithPin note window:', error);
@@ -122,14 +181,17 @@ function openNoteWindow(id) {
   });
 }
 
-function openPanel(target, pickDisplay = true) {
+function openPanel(target) {
   if (!panel || quitting) return;
   if (hideTimer) { clearTimeout(hideTimer); hideTimer = undefined; }
   const wasExpanded = expanded && panel.isVisible();
+  edgeEnabled = true;
+  edgeRevision++;
+  tabDrag = undefined;
   expanded = true;
   shownAt = Date.now();
   if (edgeWindow && !edgeWindow.isDestroyed()) edgeWindow.hide();
-  positionWindows(pickDisplay && !wasExpanded);
+  if (!wasExpanded) positionWindows();
   if (target) {
     route = target;
   }
@@ -151,11 +213,7 @@ function collapse() {
     hideTimer = undefined;
     if (expanded || quitting || !panel || panel.isDestroyed()) return;
     panel.hide();
-    positionWindows(false);
-    if (edgeWindow && !edgeWindow.isDestroyed()) {
-      edgeWindow.showInactive();
-      raiseEdgeWindow();
-    }
+    refreshEdge();
   }, 155);
 }
 
@@ -308,6 +366,7 @@ function changeTabPosition(action) {
     const { moved } = tabDrag;
     tabDrag = undefined;
     if (moved) saveSettings(settings);
+    refreshEdge();
   }
 }
 
@@ -317,14 +376,29 @@ function saveSettings(updated) {
 }
 
 function updateSetting(key, value) {
-  if (key === 'side' ? !['left', 'right'].includes(value) : !['pinned', 'allowWithType', 'startup'].includes(key) || typeof value !== 'boolean') {
+  let updated;
+  if (key === 'display') {
+    if (value !== null && (!Number.isSafeInteger(value) || !screen.getAllDisplays().some(display => display.id === value))) {
+      throw new Error('所选显示器未连接。');
+    }
+    updated = { ...settings, displayMode: value === null ? 'follow' : 'fixed', displayId: value };
+  } else if (key === 'side' ? ['left', 'right'].includes(value) : ['pinned', 'allowWithType', 'startup'].includes(key) && typeof value === 'boolean') {
+    updated = { ...settings, [key]: value };
+  } else {
     throw new Error('设置值无效。');
   }
-  const updated = { ...settings, [key]: value };
   if (key === 'startup' && windows && !process.defaultApp) app.setLoginItemSettings({ openAtLogin: value, args: ['--background'] });
   saveSettings(updated);
   settings = updated;
-  if (key === 'side') positionWindows(false);
+  if (key === 'side' || key === 'display') refreshDisplayLayout();
+  else publish();
+}
+
+function refreshDisplayLayout() {
+  edgeRevision++;
+  tabDrag = undefined;
+  positionWindows();
+  refreshEdge();
   publish();
 }
 
@@ -414,6 +488,9 @@ function registerIPC() {
       case 'collapse': return collapse();
       case 'hide':
         if (hideTimer) { clearTimeout(hideTimer); hideTimer = undefined; }
+        edgeEnabled = false;
+        edgeRevision++;
+        tabDrag = undefined;
         expanded = false;
         if (panel && !panel.isDestroyed()) panel.hide();
         if (edgeWindow && !edgeWindow.isDestroyed()) edgeWindow.hide();
@@ -448,13 +525,18 @@ if (!app.requestSingleInstanceLock()) {
       try { settings = { ...settings, ...JSON.parse(readFileSync(preferences, 'utf8')) }; }
       catch (error) { console.error('WithPin preferences:', error); }
     }
+    if (settings.displayMode !== 'fixed' || !Number.isSafeInteger(settings.displayId)) {
+      settings = { ...settings, displayMode: 'follow', displayId: null };
+    }
     store = new Store(join(directory, 'WithPin.sqlite'));
     lastBackup = snapshotNames()[0]?.slice(6, 16);
     configureWindows();
     const background = launchArgs.includes('--background');
     expanded = !background;
-    const initialPanel = computePanelBounds(screen.getPrimaryDisplay().workArea, settings.side);
-    const initialEdge = computeEdgeBounds(screen.getPrimaryDisplay().workArea, settings.side, settings.tabPosition);
+    const initialDisplay = activeDisplay();
+    dockedDisplayId = initialDisplay.id;
+    const initialPanel = computePanelBounds(initialDisplay.workArea, settings.side);
+    const initialEdge = computeEdgeBounds(initialDisplay.workArea, settings.side, settings.tabPosition);
     const sharedPrefs = {
       preload: join(__dirname, 'preload.cjs'),
       sandbox: true,
@@ -483,16 +565,14 @@ if (!app.requestSingleInstanceLock()) {
 
     edgeWindow = new BrowserWindow({
       title: 'WithPin · 贴边手柄',
-      x: initialEdge.x, y: initialEdge.y, width: EDGE_WIDTH, height: EDGE_HEIGHT,
+      ...initialEdge,
       show: false, frame: false, transparent: true, resizable: false, hasShadow: false,
       focusable: false, alwaysOnTop: true, skipTaskbar: true, icon, webPreferences: sharedPrefs,
     });
-    edgeWindow.setAlwaysOnTop(true, 'screen-saver', 1);
-    edgeWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     edgeWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     edgeWindow.webContents.on('will-navigate', event => event.preventDefault());
     edgeWindow.on('close', event => {
-      if (!quitting) { event.preventDefault(); edgeWindow.hide(); }
+      if (!quitting) { event.preventDefault(); edgeEnabled = false; edgeWindow.hide(); }
     });
     tray = new Tray(icon);
     tray.setToolTip('WithPin · 续页');
@@ -509,22 +589,21 @@ if (!app.requestSingleInstanceLock()) {
       create: input => createTask({ ...input, notes: '' }, input.request_id),
       onError: error => { bridgeError = true; console.error('WithPin bridge:', error); publish(); },
     });
-    screen.on('display-metrics-changed', () => { positionWindows(false); raiseEdgeWindow(); });
-    screen.on('display-removed', () => { positionWindows(false); raiseEdgeWindow(); });
-    powerMonitor.on('resume', () => { schedule({ maxDelay: 5 * 60 * 1000 }); publish(); raiseEdgeWindow(); });
-    edgeZTimer = setInterval(raiseEdgeWindow, 2500);
+    screen.on('display-metrics-changed', refreshDisplayLayout);
+    screen.on('display-removed', refreshDisplayLayout);
+    screen.on('display-added', refreshDisplayLayout);
+    powerMonitor.on('resume', () => { schedule({ maxDelay: 5 * 60 * 1000 }); publish(); refreshEdge(); });
+    edgeZTimer = setInterval(refreshEdge, 900);
     edgeWindow.loadFile(join(__dirname, 'index.html'), { query: { window: 'edge' } }).catch(error => {
       console.error('WithPin edge window:', error);
     });
     panel.once('ready-to-show', () => {
-      positionWindows();
+      if (edgeEnabled) return; // The tray or a second instance may have opened the panel already.
       if (!handleLink(launchArgs)) {
         if (background) {
           expanded = false;
-          if (!edgeWindow.isDestroyed()) {
-            edgeWindow.showInactive();
-            raiseEdgeWindow();
-          }
+          edgeEnabled = true;
+          refreshEdge();
         } else {
           openPanel();
         }
@@ -545,6 +624,7 @@ if (!app.requestSingleInstanceLock()) {
     clearTimeout(backupTimer);
     clearTimeout(hideTimer);
     clearInterval(edgeZTimer);
+    fullscreenProbe?.stop();
     for (const win of noteWindows.values()) {
       if (!win.isDestroyed()) win.destroy();
     }

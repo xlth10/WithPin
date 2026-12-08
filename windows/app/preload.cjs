@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('withpin', {
   note: (action, data) => ipcRenderer.invoke('pin:note', action, data),
   folder: (action, data) => ipcRenderer.invoke('pin:folder', action, data),
   setting: (key, value) => ipcRenderer.invoke('pin:setting', key, value),
+  setDisplay: (id) => ipcRenderer.invoke('pin:setting', 'display', id),
   surface: (name) => ipcRenderer.invoke('pin:surface', name),
   handleDrag: (action) => ipcRenderer.invoke('pin:handle-drag', action),
   command: (action, data) => ipcRenderer.invoke('pin:command', action, data),

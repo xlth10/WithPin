@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 import QuartzCore
 import SwiftUI
 import UserNotifications
@@ -20,8 +21,12 @@ final class PinApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNot
     private var shownAt = Date.distantPast
     private var lastApplication: NSRunningApplication?
     private var focusObserver: NSObjectProtocol?
+    private var spaceObserver: NSObjectProtocol?
     private var clickObserver: Any?
     private var timer: Timer?
+    private var edgeTimer: Timer?
+    private var dockedScreen: NSScreen?
+    private var hiddenForFullscreen = false
     private var deferredURL: URL?
     private var cleanNote: (() -> Bool)?
     private var saveLargeNote: (() -> Bool)?
@@ -72,28 +77,37 @@ final class PinApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNot
         panel.level = .floating
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
-        panel.collectionBehavior = [.moveToActiveSpace, .ignoresCycle]
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
         panel.delegate = self
         panel.contentView = NSHostingView(rootView: PinPanel(
             model: model,
             hide: { [weak self] in self?.hide() },
-            move: { [weak self] in self?.position() },
-            chooseDisplay: { [weak self] in self?.chooseDisplay() },
+            move: { [weak self] in self?.refreshDock() },
             openLargerNote: { [weak self] note in self?.openLarger(note) },
             registerNoteSave: { [weak self] save in self?.cleanNote = save }
         ))
         model.start()
-        position()
-        edge.orderFrontRegardless()
+        model.refreshDisplays()
+        refreshDock()
         if let deferredURL { self.deferredURL = nil; handle(deferredURL) }
 
         focusObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.expanded, !self.model.pinned, !NSApp.isActive,
-                      Date().timeIntervalSince(self.shownAt) > 0.35 else { return }
-                self.hide(restoreFocus: false)
+                guard let self else { return }
+                if self.expanded, !self.model.pinned, !NSApp.isActive,
+                   Date().timeIntervalSince(self.shownAt) > 0.35 {
+                    self.hide(restoreFocus: false)
+                }
+                self.refreshEdge()
             }
         }
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.refreshEdge() }
+        }
+        edgeTimer = Timer(timeInterval: 0.9, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshEdge() }
+        }
+        if let edgeTimer { RunLoop.main.add(edgeTimer, forMode: .common) }
         clickObserver = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor in
                 let point = NSEvent.mouseLocation
@@ -138,8 +152,13 @@ final class PinApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNot
     @objc private func switchPanel() { expanded ? hide() : show() }
 
     private func currentScreen() -> NSScreen? {
-        let saved = preferences.object(forKey: "display") as? NSNumber
-        return NSScreen.screens.first(where: { displayID($0) == saved }) ?? NSScreen.screens.first
+        let screens = NSScreen.screens
+        if model.displayMode == .fixed {
+            if let id = model.displayID, let screen = screens.first(where: { $0.pinDisplayID == id }) { return screen }
+            return screens.first(where: { $0.pinDisplayID == CGMainDisplayID() }) ?? NSScreen.main ?? screens.first
+        }
+        let pointer = NSEvent.mouseLocation
+        return screens.first(where: { $0.frame.contains(pointer) }) ?? NSScreen.main ?? screens.first
     }
 
     private func panelTargetFrame(in screen: NSScreen) -> NSRect {
@@ -164,7 +183,7 @@ final class PinApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNot
     }
 
     private func dragEdge(by deltaY: CGFloat) {
-        guard let screen = currentScreen() else { return }
+        guard let screen = dockedScreen else { return }
         let frame = screen.visibleFrame
         let minY = frame.minY + 24
         let maxY = max(minY + 1, frame.maxY - edge.frame.height - 24)
@@ -174,7 +193,7 @@ final class PinApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNot
     }
 
     private func show() {
-        guard closeLargeNote() else { return }
+        guard let screen = currentScreen(), closeLargeNote() else { return }
         if !expanded, let current = NSWorkspace.shared.frontmostApplication, current.processIdentifier != ProcessInfo.processInfo.processIdentifier {
             lastApplication = current
         }
@@ -183,7 +202,7 @@ final class PinApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNot
         shownAt = Date()
         model.haptic()
         edge.orderOut(nil)
-        guard let screen = currentScreen() else { return }
+        position(on: screen, movePanel: false)
         let target = panelTargetFrame(in: screen)
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if reduced {
@@ -218,9 +237,8 @@ final class PinApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNot
             self.animatingHide = false
             self.panel.orderOut(nil)
             self.panel.alphaValue = 1
-            self.position()
-            self.edge.orderFrontRegardless()
             if restoreFocus && NSApp.isActive { self.lastApplication?.activate() }
+            self.refreshEdge()
         }
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             finishHide()
@@ -243,29 +261,76 @@ final class PinApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNot
         return saveLargeNote?() != false
     }
 
-    private func displayID(_ screen: NSScreen) -> NSNumber? {
-        screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+    private func position(on screen: NSScreen, movePanel: Bool) {
+        dockedScreen = screen
+        let edgeTarget = edgeFrame(in: screen)
+        if edge.frame != edgeTarget { edge.setFrame(edgeTarget, display: true) }
+        if movePanel { panel.setFrame(panelTargetFrame(in: screen), display: true) }
     }
 
-    private func chooseDisplay() {
-        let pointer = NSEvent.mouseLocation
-        if let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }), let id = displayID(screen) {
-            preferences.set(id, forKey: "display")
-            position()
-        }
-    }
-
-    private func position() {
+    private func refreshDock() {
         guard let screen = currentScreen() else { return }
-        if expanded {
-            panel.setFrame(panelTargetFrame(in: screen), display: true)
-        }
-        edge.setFrame(edgeFrame(in: screen), display: true)
+        position(on: screen, movePanel: expanded && !animatingHide)
+        refreshEdge()
     }
 
-    func applicationDidChangeScreenParameters(_ notification: Notification) { position() }
+    private func refreshEdge() {
+        guard !expanded, !animatingHide, let screen = currentScreen() else { return }
+        position(on: screen, movePanel: false)
+        if let note = largeNoteWindow, note.isVisible && !note.isMiniaturized {
+            if !hiddenForFullscreen && !edge.isVisible { edge.orderFrontRegardless() }
+            return
+        }
+        hiddenForFullscreen = isFullscreen(on: screen)
+        if hiddenForFullscreen {
+            if edge.isVisible { edge.orderOut(nil) }
+        } else if !edge.isVisible {
+            edge.orderFrontRegardless()
+        }
+    }
+
+    private func isFullscreen(on screen: NSScreen) -> Bool {
+        guard let id = screen.pinDisplayID,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
+        // Quartz window and display bounds both use the primary screen's top-left origin.
+        let bounds = CGDisplayBounds(id)
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let presentation = NSApp.currentSystemPresentationOptions
+
+        // The list is front to back. A different display's foreground window cannot
+        // mask the top window on this display, including a separate fullscreen Space.
+        for window in windows {
+            guard window[kCGWindowLayer as String] as? Int == 0,
+                  let pid = window[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID,
+                  let rect = window[kCGWindowBounds as String] as? [String: Any],
+                  let frame = CGRect(dictionaryRepresentation: rect as CFDictionary), frame.contains(center) else { continue }
+            if frame.insetBy(dx: -2, dy: -2).contains(bounds) { return true }
+            if pid == frontPID && (presentation.contains(.fullScreen) || presentation.contains(.hideMenuBar)) {
+                let visible = screen.visibleFrame
+                let workArea = CGRect(x: bounds.minX + visible.minX - screen.frame.minX,
+                                      y: bounds.minY + screen.frame.maxY - visible.maxY,
+                                      width: visible.width, height: visible.height)
+                if frame.insetBy(dx: -2, dy: -2).contains(workArea) { return true }
+            }
+            return false
+        }
+        return false
+    }
+
+    func applicationDidChangeScreenParameters(_ notification: Notification) {
+        guard model != nil, panel != nil else { return }
+        model.refreshDisplays()
+        refreshDock()
+    }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         cleanNote?() == false || saveLargeNote?() == false ? .terminateCancel : .terminateNow
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        edgeTimer?.invalidate()
+        if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
     }
 
     @discardableResult private func closeLargeNote() -> Bool {
@@ -275,8 +340,6 @@ final class PinApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNot
     }
 
     private func openLarger(_ note: PinNote) {
-        hide(restoreFocus: false)
-        model.route = .list
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 660, height: 540), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = note.label
         window.isReleasedWhenClosed = false
@@ -287,12 +350,15 @@ final class PinApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNot
         largeNoteWindow = window
         window.center()
         window.makeKeyAndOrderFront(nil)
+        hide(restoreFocus: false)
+        model.route = .list
     }
 
     func windowWillClose(_ notification: Notification) {
         if let window = notification.object as? NSWindow, window === largeNoteWindow {
             saveLargeNote = nil
             largeNoteWindow = nil
+            refreshEdge()
         }
     }
 

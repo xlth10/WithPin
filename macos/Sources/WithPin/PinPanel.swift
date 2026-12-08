@@ -165,7 +165,6 @@ struct PinPanel: View {
     @ObservedObject var model: PinModel
     var hide: () -> Void
     var move: () -> Void
-    var chooseDisplay: () -> Void
     var openLargerNote: (PinNote) -> Void
     var registerNoteSave: ((() -> Bool)?) -> Void
 
@@ -976,29 +975,23 @@ struct PinPanel: View {
                     }
                     .toggleStyle(.switch)
                     .controlSize(.small)
-                    if NSScreen.screens.count > 1 {
-                        Rectangle().fill(line).frame(height: 1)
-                        HStack {
-                            Text("所在显示器").font(.system(size: 14)).foregroundStyle(ink)
-                            Spacer()
-                            Menu {
-                                ForEach(Array(NSScreen.screens.enumerated()), id: \.offset) { _, screen in
-                                    Button(screen.localizedName) {
-                                        UserDefaults.standard.set(screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")], forKey: "display")
-                                        move()
-                                    }
-                                }
-                            } label: {
-                                Text("切换显示器")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(accentText)
-                                    .padding(.horizontal, 10).padding(.vertical, 5)
-                                    .background(accentSoft, in: RoundedRectangle(cornerRadius: 7))
-                            }
-                            .menuStyle(.borderlessButton)
-                            .fixedSize()
+                    Rectangle().fill(line).frame(height: 1)
+                    Picker(selection: Binding<CGDirectDisplayID?>(
+                        get: { model.displayMode == .fixed ? model.displayID : nil },
+                        set: { model.setDisplay($0); move() }
+                    )) {
+                        Text("跟随鼠标所在屏幕").tag(nil as CGDirectDisplayID?)
+                        ForEach(model.displays) { display in
+                            Text(display.label).tag(Optional(display.id))
                         }
+                        if let id = model.displayID, model.displayMode == .fixed,
+                           !model.displays.contains(where: { $0.id == id }) {
+                            Text("指定显示器未连接 · 暂用主屏").tag(Optional(id))
+                        }
+                    } label: {
+                        Text("所在显示器").font(.system(size: 14)).foregroundStyle(ink)
                     }
+                    .pickerStyle(.menu)
                 }
 
                 settingsCard("WithType 联动") {

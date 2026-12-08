@@ -496,6 +496,8 @@ html[data-window="note"] .note-surface.preview { margin: 8px 22px 12px; }
 .settings-card .setting > span { display: grid; gap: 2px; min-width: 0; }
 .settings-card .setting strong { font-size: 14px; font-weight: 500; color: var(--ink); }
 .settings-card .setting small { font-size: 12px; color: var(--muted); }
+.settings-card .setting:has(#display-choice) > span { flex-shrink: 0; }
+#display-choice { max-width: 72%; text-overflow: ellipsis; }
 .settings-card .hint { margin: 0; font-size: 12px; line-height: 1.5; }
 .setting-divider { height: 1px; background: var(--line); }
 .seg-inline { display: inline-flex; padding: 3px; background: var(--sidebar); border-radius: 9px; gap: 2px; }
